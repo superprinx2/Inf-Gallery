@@ -287,9 +287,9 @@ class SyncController extends ChangeNotifier {
         final file = File(entry.path!);
         if (!await file.exists()) throw const SyncException('El archivo ya no existe');
         final sha = await SyncClient.sha256OfFile(file);
-        // Fecha real: EXIF/MediaStore; si no la hay, la del nombre (IMG_20240315_...).
-        // (Android rellena "fecha de captura" con la fecha de copia si no hay EXIF.)
-        final taken = entry.catalogDateMillis != null ? entry.bestDate : (dateFromFileName(name) ?? entry.bestDate);
+        // Prioridad a la fecha del nombre de cámara (IMG_20240315_...): Android/Aves
+        // rellenan la "fecha de captura" con la fecha de copia cuando no hay EXIF.
+        final taken = dateFromFileName(name) ?? entry.bestDate;
         var lastNotify = 0;
         final res = await client.upload(file, name: name, sha256: sha, taken: taken, onProgress: (sent, total) {
           final now = DateTime.now().millisecondsSinceEpoch;
