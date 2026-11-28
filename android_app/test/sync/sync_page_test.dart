@@ -22,6 +22,10 @@ class FakePc implements SyncHost {
   late DestinationLayout destination;
   @override
   Ledger? ledger;
+  @override
+  LibraryIndex? library;
+  @override
+  ThumbnailService? thumbnails;
 
   @override
   void onDevicePaired(DeviceInfo d) => paired = d;
@@ -143,7 +147,7 @@ void main() {
     nextScan = 'https://www.google.com';
     await t.tap(find.byKey(const Key('btnScan')));
     await waitUntil(t, () => find.byKey(const Key('pairErrorDialog')).evaluate().isNotEmpty);
-    expect(find.textContaining('no es de Galería Infinite'), findsOneWidget);
+    expect(find.textContaining('no es de Inf Gallery'), findsOneWidget);
     await t.tap(find.text('Entendido'));
     await waitUntil(t, () => false, max: 5);
     expect(SyncController.instance.pairing, isNull);

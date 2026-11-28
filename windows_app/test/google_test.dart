@@ -46,7 +46,15 @@ void main() {
     });
 
     test('datos basura no rompen el programa', () {
-      for (final bad in [null, 5, 'x', [], [null], {}, [1, 2, 3]]) {
+      for (final bad in [
+        null,
+        5,
+        'x',
+        [],
+        [null],
+        {},
+        [1, 2, 3]
+      ]) {
         expect(() => GooglePhotosSource.parseLibraryItem(bad), returnsNormally);
       }
       expect(GooglePhotosSource.parseLibraryItem([]), isNull);
@@ -66,22 +74,70 @@ void main() {
     const url = 'https://photos.google.com/_/PhotosUi/data/batchexecute?rpcids=XwAOJf&source-path=%2Ftrash';
 
     test('aprende de "Eliminar definitivamente"', () {
-      final a = GooglePhotosSource.learnFromRequest(url, req([null, 2, ['dk1'], 1]))!;
+      final a = GooglePhotosSource.learnFromRequest(
+          url,
+          req([
+            null,
+            2,
+            ['dk1'],
+            1
+          ]))!;
       expect(a.rpcId, 'XwAOJf');
-      expect(jsonDecode(a.template.replaceAll('"__GI_KEYS__"', '["A","B"]')), [null, 2, ['A', 'B'], 1]);
+      expect(jsonDecode(a.template.replaceAll('"__GI_KEYS__"', '["A","B"]')), [
+        null,
+        2,
+        ['A', 'B'],
+        1
+      ]);
       // ida y vuelta por JSON (se guarda en ajustes)
       expect(LearnedAction.fromJson(a.toJson())!.template, a.template);
     });
 
     test('NO aprende de mover a papelera (1) ni de restaurar (3)', () {
-      expect(GooglePhotosSource.learnFromRequest(url, req([null, 1, ['dk1'], 3])), isNull);
-      expect(GooglePhotosSource.learnFromRequest(url, req([null, 3, ['dk1'], 2])), isNull);
+      expect(
+          GooglePhotosSource.learnFromRequest(
+              url,
+              req([
+                null,
+                1,
+                ['dk1'],
+                3
+              ])),
+          isNull);
+      expect(
+          GooglePhotosSource.learnFromRequest(
+              url,
+              req([
+                null,
+                3,
+                ['dk1'],
+                2
+              ])),
+          isNull);
     });
 
     test('ignora otras llamadas y datos raros', () {
-      expect(GooglePhotosSource.learnFromRequest(url.replaceAll('XwAOJf', 'lcxiM'), req([null, 2, ['x'], 1])), isNull);
+      expect(
+          GooglePhotosSource.learnFromRequest(
+              url.replaceAll('XwAOJf', 'lcxiM'),
+              req([
+                null,
+                2,
+                ['x'],
+                1
+              ])),
+          isNull);
       expect(GooglePhotosSource.learnFromRequest(url, 'basura'), isNull);
-      expect(GooglePhotosSource.learnFromRequest(url, req([null, 2, [1, 2], 1])), isNull);
+      expect(
+          GooglePhotosSource.learnFromRequest(
+              url,
+              req([
+                null,
+                2,
+                [1, 2],
+                1
+              ])),
+          isNull);
       expect(LearnedAction.fromJson({'rpc': 'X', 'tpl': '[1]'}), isNull);
     });
   });

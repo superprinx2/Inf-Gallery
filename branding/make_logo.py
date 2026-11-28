@@ -1,4 +1,4 @@
-"""Genera el logo original de Galería Infinite.
+"""Genera el logo original de Inf Gallery.
 
 Ícono estilo iOS: "squircle" con degradado juvenil (rosa -> naranja -> violeta -> cian)
 y un símbolo de infinito blanco con brillo. Diseño propio (no copia ningún logo existente).

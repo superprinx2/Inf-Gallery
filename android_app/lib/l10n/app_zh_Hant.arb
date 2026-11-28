@@ -1,6 +1,6 @@
 {
-    "appName": "Galería Infinite",
-    "welcomeMessage": "歡迎使用 Galería Infinite",
+    "appName": "Inf Gallery",
+    "welcomeMessage": "歡迎使用 Inf Gallery",
     "welcomeOptional": "可選擇的",
     "welcomeTermsToggle": "我同意這些使用條款及狀況",
     "itemCount": "{count, plural, other{{count} 項}}",

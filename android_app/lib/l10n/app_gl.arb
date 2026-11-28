@@ -86,8 +86,8 @@
     "keepScreenOnNever": "Nunca",
     "keepScreenOnViewerOnly": "Só páxina do visor",
     "keepScreenOnAlways": "Sempre",
-    "appName": "Galería Infinite",
-    "welcomeMessage": "Benvido a Galería Infinite",
+    "appName": "Inf Gallery",
+    "welcomeMessage": "Benvido a Inf Gallery",
     "itemCount": "{count, plural, =1{{count} elemento} other{{count} elementos}}",
     "@itemCount": {
         "placeholders": {

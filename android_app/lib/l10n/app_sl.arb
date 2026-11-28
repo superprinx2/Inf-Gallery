@@ -1,6 +1,6 @@
 {
-    "appName": "Galería Infinite",
-    "welcomeMessage": "Dobrodošli v Galería Infiniteu",
+    "appName": "Inf Gallery",
+    "welcomeMessage": "Dobrodošli v Inf Galleryu",
     "welcomeOptional": "Izbirno",
     "welcomeTermsToggle": "Sprejmem pogoje uporabe",
     "itemCount": "{count, plural, =1{{count} predmet} two{{count} predmeta} few{{count} predmeti} other{{count} predmetov}}",

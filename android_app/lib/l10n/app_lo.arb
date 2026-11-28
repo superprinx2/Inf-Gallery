@@ -1,6 +1,6 @@
 {
-    "appName": "Galería Infinite",
-    "welcomeMessage": "ຍິນດີຕ້ອນຮັບສູ່ Galería Infinite",
+    "appName": "Inf Gallery",
+    "welcomeMessage": "ຍິນດີຕ້ອນຮັບສູ່ Inf Gallery",
     "welcomeOptional": "ບໍ່ບັງຄັບ",
     "welcomeTermsToggle": "ຂ້ອຍຕົກລົງເຫັນດີກັບເງື່ອນໄຂ ແລະ ຂໍ້ກຳນົດ",
     "itemCount": "{count, plural, =1{{count} ລາຍການ} other{{count} ລາຍການ}}",

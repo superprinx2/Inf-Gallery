@@ -8,7 +8,7 @@ publish_to: none
 # - edit GitHub changelog:     /CHANGELOG.md
 # - edit Play Store changelog: /whatsnew/whatsnew-en-US
 # - run `scripts/apply_version_bump.sh`
-version: 1.15.13+187
+version: 1.1.0+188
 
 environment:
   # this project bundles Flutter SDK via `flutter_wrapper`
@@ -40,10 +40,11 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  # Galería Infinite
+  # Inf Gallery
   gi_core:
     path: ../packages/gi_core
   mobile_scanner: ^7.0.0
+  path_provider: any
   aves_magnifier:
     path: plugins/aves_magnifier
   aves_map:

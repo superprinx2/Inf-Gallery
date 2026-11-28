@@ -186,7 +186,7 @@
     "videoActionReplay10": "Превъртане 10 секунди назад",
     "saveCopyButtonLabel": "ЗАПАЗВАНЕ НА КОПИЕ",
     "videoActionShowNextFrame": "Покажи следващия кадър",
-    "welcomeMessage": "Добре дошли в Galería Infinite",
+    "welcomeMessage": "Добре дошли в Inf Gallery",
     "welcomeOptional": "Опционално",
     "itemCount": "{count, plural, =1{{count} елемент} few{{count} елемента} other{{count} елемента}}",
     "@itemCount": {
@@ -661,7 +661,7 @@
     "settingsNavigationDrawerTile": "Навигационно меню",
     "settingsNavigationDrawerEditorPageTitle": "Навигационно меню",
     "settingsNavigationDrawerBanner": "Докоснете и задръжте, за да преместите и пренаредите елементи от менюто.",
-    "appName": "Galería Infinite",
+    "appName": "Inf Gallery",
     "nextTooltip": "Следващ",
     "entryInfoActionEditTitleDescription": "Променете заглавието и описанието",
     "albumTierVaults": "Трезори",

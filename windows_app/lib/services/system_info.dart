@@ -3,10 +3,8 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
-typedef _GetDiskFreeSpaceExNative = Int32 Function(
-    Pointer<Utf16>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>);
-typedef _GetDiskFreeSpaceExDart = int Function(
-    Pointer<Utf16>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>);
+typedef _GetDiskFreeSpaceExNative = Int32 Function(Pointer<Utf16>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>);
+typedef _GetDiskFreeSpaceExDart = int Function(Pointer<Utf16>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>);
 
 class SystemInfo {
   /// Bytes libres en el disco de [path] (null si no se puede saber).
@@ -14,8 +12,7 @@ class SystemInfo {
     if (!Platform.isWindows) return null;
     try {
       final k32 = DynamicLibrary.open('kernel32.dll');
-      final fn = k32.lookupFunction<_GetDiskFreeSpaceExNative,
-          _GetDiskFreeSpaceExDart>('GetDiskFreeSpaceExW');
+      final fn = k32.lookupFunction<_GetDiskFreeSpaceExNative, _GetDiskFreeSpaceExDart>('GetDiskFreeSpaceExW');
       final p = path.toNativeUtf16();
       final free = calloc<Uint64>();
       final total = calloc<Uint64>();
@@ -38,8 +35,7 @@ class SystemInfo {
   static Future<List<String>> localIPv4() async {
     final result = <(int, String)>[];
     try {
-      final ifaces = await NetworkInterface.list(
-          type: InternetAddressType.IPv4, includeLoopback: false);
+      final ifaces = await NetworkInterface.list(type: InternetAddressType.IPv4, includeLoopback: false);
       for (final i in ifaces) {
         final name = i.name.toLowerCase();
         final virtual = name.contains('vmware') ||
@@ -56,10 +52,7 @@ class SystemInfo {
           if (ip.startsWith('192.168.')) score = 10;
           if (ip.startsWith('10.')) score = 20;
           if (RegExp(r'^172\.(1[6-9]|2\d|3[01])\.').hasMatch(ip)) score = 30;
-          if (name.contains('wi-fi') ||
-              name.contains('wifi') ||
-              name.contains('wlan') ||
-              name.contains('inalámbrica')) score -= 5;
+          if (name.contains('wi-fi') || name.contains('wifi') || name.contains('wlan') || name.contains('inalámbrica')) score -= 5;
           if (virtual) score += 100;
           result.add((score, ip));
         }
@@ -69,8 +62,7 @@ class SystemInfo {
     return result.map((e) => e.$2).toSet().toList();
   }
 
-  static String pcName() =>
-      Platform.environment['COMPUTERNAME'] ?? Platform.localHostname;
+  static String pcName() => Platform.environment['COMPUTERNAME'] ?? Platform.localHostname;
 
   static String formatBytes(num bytes) {
     if (bytes < 1024) return '${bytes.toInt()} B';

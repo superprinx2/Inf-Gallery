@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Galería Infinite</string>
+    <string name="app_name">Inf Gallery</string>
     <string name="wallpaper">Tapeta</string>
     <string name="search_shortcut_short_label">Hledat</string>
     <string name="videos_shortcut_short_label">Videa</string>

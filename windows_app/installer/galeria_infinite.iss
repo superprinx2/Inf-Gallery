@@ -1,26 +1,28 @@
-; Instalador de Galería Infinite para Windows (Inno Setup 6)
+; Instalador de Inf Gallery para Windows (Inno Setup 6)
 ; Compilar:  ISCC.exe galeria_infinite.iss   (después de `flutter build windows --release`)
 
-#define AppName "Galería Infinite"
-#define AppVersion "1.0.0"
+#define AppName "Inf Gallery"
+#define AppVersion "1.1.0"
 #define AppExe "galeria_infinite_pc.exe"
 #define BuildDir "..\build\windows\x64\runner\Release"
 
 [Setup]
+CloseApplications=force
+RestartApplications=no
 AppId={{6E3B2D7A-9C4F-4E0B-A1D2-5F7C8B9E0A11}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher=Galería Infinite
-AppPublisherURL=https://github.com/superprinx2/Galeria-Infinite
-AppSupportURL=https://github.com/superprinx2/Galeria-Infinite/issues
-DefaultDirName={autopf}\Galeria Infinite
+AppPublisher=Inf Gallery
+AppPublisherURL=https://github.com/superprinx2/Inf-Gallery
+AppSupportURL=https://github.com/superprinx2/Inf-Gallery/issues
+DefaultDirName={autopf}\Inf Gallery
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 ; Instala sin pedir permisos de administrador (para el usuario actual) o para todos si se elige.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\..\dist
-OutputBaseFilename=GaleriaInfinite-Setup-{#AppVersion}
+OutputBaseFilename=InfGallery-Setup-{#AppVersion}
 SetupIconFile=..\windows\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2/max
@@ -46,8 +48,11 @@ Name: "{group}\Desinstalar {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Galeria Infinite"" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes profile=private"; Flags: runhidden; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Inf Gallery"" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes profile=private"; Flags: runhidden; Tasks: firewall
 Filename: "{app}\{#AppExe}"; Description: "Abrir {#AppName} ahora"; Flags: nowait postinstall skipifsilent
+; Tras una actualización automática (instalación silenciosa) se vuelve a abrir solo.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Galeria Infinite"""; Flags: runhidden; RunOnceId: "DelFirewallRule"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Inf Gallery"""; Flags: runhidden; RunOnceId: "DelFirewallRule"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Galeria Infinite"""; Flags: runhidden; RunOnceId: "DelOldFirewallRule"

@@ -1,6 +1,6 @@
 {
-    "appName": "Galería Infinite",
-    "welcomeMessage": "Ласкаво просимо до Galería Infinite",
+    "appName": "Inf Gallery",
+    "welcomeMessage": "Ласкаво просимо до Inf Gallery",
     "welcomeOptional": "Необов'язково",
     "welcomeTermsToggle": "Я погоджуюсь з умовами та положеннями",
     "timeDays": "{count, plural, =1{{count} день} few{{count} дні} other{{count} днів}}",

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/capturas/logo.png" width="128" alt="Logo de Galería Infinite">
+  <img src="docs/capturas/logo.png" width="128" alt="Logo de Inf Gallery">
 </p>
 
-<h1 align="center">Galería Infinite</h1>
+<h1 align="center">Inf Gallery</h1>
 
 <p align="center">
   <b>Pasa las fotos de Google Fotos a tu computadora mediante sincronización e IA, y libera espacio en la nube y en tu celular.</b><br>
@@ -20,7 +20,12 @@
 | 🔁 **Celular → laptop** | Mueve las fotos y videos guardados en el celular a la laptop. Cada archivo se borra del celular **solo cuando la laptop confirma que lo recibió idéntico** (misma huella SHA-256). Opción de mover automáticamente cada foto nueva. |
 | 🔒 **Sigue con el celular bloqueado** | Servicio en primer plano con notificación fija: la sincronización solo se detiene cuando tú la detienes o cierras la app. |
 | ⏯️ **Retoma donde quedó** | Todo el avance se guarda en un registro (`.galeria-infinite/progreso.jsonl` dentro de la carpeta destino). Si se corta la luz, el internet o cierras el programa, al volver continúa sin repetir nada. |
-| 🧠 **Asistente que aprende** | Google no ofrece una forma oficial de borrar definitivamente. Galería Infinite **observa una vez** cómo lo haces tú en la papelera y después lo repite por ti, foto por foto. |
+| 🔄 **Fotos nuevas automáticas** | Mientras la laptop esté encendida, cada 10 minutos revisa Google Fotos y trae lo nuevo a tu carpeta. Así nunca pierdes una foto, aunque se pierda el celular. |
+| 🖼️ **Ver las fotos de tu PC desde el celular** | La laptop sirve tu biblioteca por Wi-Fi: miniaturas, fotos a pantalla completa con zoom y videos. Lo que ves queda en la caché del celular para verlo aunque la laptop esté apagada. |
+| 🗂️ **Tres modos** | Enviar a la papelera, borrar de forma permanente, o **solo copiar** (conservar también en Google Fotos). |
+| 🔔 **Actualizaciones desde GitHub** | La app y el programa avisan al abrirse si hay una versión nueva: *Actualizar ahora*, *Recordar mañana* o *Recordar al volver a abrir*. Cada descarga se verifica con SHA-256 antes de instalarse. |
+| 🪟 **Vive en la bandeja** | La X oculta el programa junto al reloj; sigue trabajando. Se cierra solo con clic derecho en su icono → *Finalizar*. Opción de iniciar con Windows. |
+| 🧠 **Asistente que aprende** | Google no ofrece una forma oficial de borrar definitivamente. Inf Gallery **observa una vez** cómo lo haces tú en la papelera y después lo repite por ti, foto por foto. |
 
 ## Capturas
 
@@ -42,13 +47,13 @@
 
 ## Descargas
 
-En [Releases](https://github.com/superprinx2/Galeria-Infinite/releases/latest):
-- `GaleriaInfinite-Setup-1.0.0.exe` — instalador para Windows 10/11.
-- `GaleriaInfinite-1.0.0-android-arm64.apk` — la mayoría de celulares. (`-armv7` para celulares antiguos.)
+En [Releases](https://github.com/superprinx2/Inf-Gallery/releases/latest):
+- `InfGallery-Setup-1.1.0.exe` — instalador para Windows 10/11.
+- `InfGallery-1.1.0-android-arm64.apk` — la mayoría de celulares. (`-armv7` para celulares antiguos.)
 
 ## Cómo usarlo
 
-1. **En la laptop:** instala y abre *Galería Infinite* (`GaleriaInfinite-Setup.exe`). Verás un **código QR**.
+1. **En la laptop:** instala y abre *Inf Gallery* (`InfGallery-Setup-1.1.0.exe`). Verás un **código QR**.
 2. **En el celular:** instala la APK, abre el menú ☰ → **Sincronizar con PC** → **Escanear código QR**.
    - ¿No funciona la cámara? Toca *"Escribe el código"* e ingresa el código `GI:…` que aparece bajo el QR.
 3. La laptop mostrará un **check verde ✓ con la imagen de tu celular**.
@@ -70,7 +75,7 @@ En ambos modos, **ninguna foto se borra sin antes verificar** que la copia local
 
 - Tus fotos viajan **solo dentro de tu Wi-Fi**, directo del celular a la laptop. No hay servidores intermedios.
 - El código QR contiene un **token aleatorio**: ningún otro dispositivo de la red puede enviar ni pedir nada sin él. *Desvincular* genera uno nuevo.
-- **El programa nunca ve tu contraseña de Google**: inicias sesión tú en una ventana normal de Chrome con un perfil propio de Galería Infinite.
+- **El programa nunca ve tu contraseña de Google**: inicias sesión tú en una ventana normal de Chrome con un perfil propio de Inf Gallery.
 - Los nombres de archivo se limpian para que nada pueda escribirse fuera de la carpeta destino.
 
 ## Estructura del proyecto
@@ -98,17 +103,17 @@ cd android_app; flutter build apk --flavor libre -t lib/main_libre.dart --releas
 
 ## Pruebas
 
-- **gi_core:** 47 pruebas (QR, verificación, carpetas, registro tras corte de luz, motor de migración con nube simulada: pausa/reanudar, sesión expirada, sin espacio, archivos corruptos que **nunca** se borran, 300 fotos de estrés, servidor Wi-Fi con autenticación y subidas simultáneas).
-- **Windows:** 13 pruebas de interfaz botón por botón + 9 pruebas de Google Fotos (incluye Chrome real por DevTools).
-- **Android:** 7 pruebas de la pantalla de sincronización botón por botón + prueba real en emulador Android 14 (emparejar, mover fotos, borrado verificado y funcionamiento con la pantalla bloqueada).
+- **gi_core:** 73 pruebas (incluye vigilancia de fotos nuevas, modo solo copiar, biblioteca con miniaturas y video por rangos, actualizaciones verificadas) (QR, verificación, carpetas, registro tras corte de luz, motor de migración con nube simulada: pausa/reanudar, sesión expirada, sin espacio, archivos corruptos que **nunca** se borran, 300 fotos de estrés, servidor Wi-Fi con autenticación y subidas simultáneas).
+- **Windows:** 32 pruebas (interfaz botón por botón, Google Fotos con Chrome real por DevTools, actualizaciones) + prueba real del instalador: instalar, actualizar de 1.0 a 1.1 con reapertura automática y desinstalar.
+- **Android:** 11 pruebas (sincronización y Fotos en mi PC con y sin conexión) + prueba real en emulador Android 14 (emparejar, mover fotos, borrado verificado y funcionamiento con la pantalla bloqueada).
 
 ## Proyectos en los que se basa
 
-- [Aves](https://github.com/deckerst/aves) — galería Android (BSD-3-Clause). Galería Infinite es un fork con marca y funciones nuevas.
+- [Aves](https://github.com/deckerst/aves) — galería Android (BSD-3-Clause). Inf Gallery es un fork con marca y funciones nuevas.
 - [Google-Photos-Toolkit](https://github.com/xob0t/Google-Photos-Toolkit) — documentación práctica de las llamadas internas de la web de Google Fotos.
 - Ideas de [LocalSend](https://github.com/localsend/localsend) y [Syncthing](https://github.com/syncthing/syncthing) para el emparejamiento local, y de [gphotos-sync](https://github.com/gilesknap/gphotos-sync) / [GooglePhotosTakeoutHelper](https://github.com/TheLastGimbus/GooglePhotosTakeoutHelper) (fechas desde el nombre del archivo, organización por año/mes).
 
-**Mejoras respecto a esos proyectos:** Google cerró en 2025 el acceso de la API oficial a la biblioteca completa, por eso `gphotos-sync` y `rclone` dejaron de servir para esto. Galería Infinite trabaja con tu propia sesión web, descarga los **originales**, **verifica antes de borrar**, **retoma** tras interrupciones y une todo con el celular en una sola experiencia visual.
+**Mejoras respecto a esos proyectos:** Google cerró en 2025 el acceso de la API oficial a la biblioteca completa, por eso `gphotos-sync` y `rclone` dejaron de servir para esto. Inf Gallery trabaja con tu propia sesión web, descarga los **originales**, **verifica antes de borrar**, **retoma** tras interrupciones y une todo con el celular en una sola experiencia visual.
 
 ## Aviso
 
@@ -116,5 +121,5 @@ Proyecto independiente, no afiliado a Google. La automatización usa la web de G
 
 ## Licencia
 
-- Código nuevo de Galería Infinite: MIT (ver `LICENSE`).
+- Código nuevo de Inf Gallery: MIT (ver `LICENSE`).
 - `android_app/` deriva de Aves y conserva su licencia **BSD-3-Clause** (ver `android_app/LICENSE`).

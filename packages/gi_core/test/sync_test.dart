@@ -21,6 +21,10 @@ class FakeHost implements SyncHost {
   late DestinationLayout destination;
   @override
   Ledger? ledger;
+  @override
+  LibraryIndex? library;
+  @override
+  ThumbnailService? thumbnails;
 
   @override
   void onDevicePaired(DeviceInfo device) => paired = device;
@@ -48,6 +52,8 @@ void main() {
     host = FakeHost();
     host.destination = DestinationLayout(dir.path, FolderLayout.yearMonth);
     host.ledger = await Ledger.open(dir.path);
+    host.library = LibraryIndex(dir.path, maxAge: Duration.zero);
+    host.thumbnails = ThumbnailService(dir.path);
     server = SyncServer(host);
     port = await server.start(port: 0, discovery: false);
     client = SyncClient(PairingInfo(pcName: 'x', hosts: ['127.0.0.1'], port: port, token: host.token));

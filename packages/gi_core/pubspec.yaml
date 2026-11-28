@@ -1,5 +1,5 @@
 name: gi_core
-description: Núcleo compartido de Galería Infinite (protocolo de sincronización, registro de avance, verificación y motor de migración).
+description: Núcleo compartido de Inf Gallery (protocolo de sincronización, registro de avance, verificación y motor de migración).
 version: 1.0.0
 publish_to: none
 
@@ -9,6 +9,7 @@ environment:
 dependencies:
   crypto: ^3.0.3
   path: ^1.9.0
+  image: ^4.2.0
 
 dev_dependencies:
   test: ^1.25.0

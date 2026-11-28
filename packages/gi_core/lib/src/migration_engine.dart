@@ -81,11 +81,21 @@ class CancelledException implements Exception {
   String toString() => 'Cancelado';
 }
 
-enum DeleteMode { trash, permanent }
+/// Qué hacer con el original en la nube después de copiarlo y verificarlo.
+enum DeleteMode { trash, permanent, keep }
 
 extension DeleteModeX on DeleteMode {
   String get id => name;
-  static DeleteMode parse(String? id) => id == 'permanent' ? DeleteMode.permanent : DeleteMode.trash;
+  static DeleteMode parse(String? id) => switch (id) {
+        'permanent' => DeleteMode.permanent,
+        'keep' => DeleteMode.keep,
+        _ => DeleteMode.trash,
+      };
+}
+
+/// Fuente que puede listar primero lo subido más recientemente (para vigilar novedades).
+abstract class RecentCloudSource {
+  Future<CloudPage> listRecent(String? cursor);
 }
 
 enum EngineState { idle, running, pausing, paused, needsLogin, finished, error }
@@ -185,7 +195,7 @@ class MigrationEngine {
     this.idPrefix = 'gp:',
   }) {
     _p = EngineProgress(
-      migrated: ledger.count(ItemStatus.deleted),
+      migrated: ledger.migratedCount,
       bytes: ledger.totalBytesSaved,
     );
   }
@@ -251,11 +261,11 @@ class MigrationEngine {
       );
 
   /// Inicia o reanuda. Si ya está corriendo no hace nada.
-  Future<void> start() {
+  Future<void> start({bool recentOnly = false}) {
     if (_running != null) return _running!;
     _pauseRequested = false;
     _cancel = CancelToken();
-    final run = _run().whenComplete(() {
+    final run = _run(recentOnly: recentOnly).whenComplete(() {
       _running = null;
       _cancel = null;
     });
@@ -283,8 +293,15 @@ class MigrationEngine {
 
   Directory get _tmpDir => Directory(p.join(layout.root, Ledger.folderName, 'tmp'));
 
-  Future<void> _run() async {
-    _addLog('Iniciando migración (${deleteMode == DeleteMode.permanent ? 'borrado permanente' : 'enviar a papelera'})');
+  String get _modeLabel => switch (deleteMode) {
+        DeleteMode.permanent => 'borrado permanente',
+        DeleteMode.keep => 'solo copiar, se conservan en la nube',
+        DeleteMode.trash => 'enviar a papelera',
+      };
+
+  Future<void> _run({bool recentOnly = false}) async {
+    if (recentOnly) return _runRecent();
+    _addLog('Iniciando migración ($_modeLabel)');
     _emit((_) => _with(state: EngineState.running, message: 'Buscando fotos…', failed: 0));
     try {
       await _tmpDir.create(recursive: true);
@@ -406,13 +423,71 @@ class MigrationEngine {
       _emit((_) => _with(failed: _p.failed + 1));
       return false;
     }
-    await ledger.record(LedgerRecord(id: rec.id, status: ItemStatus.deleted, time: DateTime.now(), name: rec.name, path: rec.path, sha256: rec.sha256, size: rec.size, key: rec.key));
-    _addLog('✓ Borrado pendiente completado: ${rec.name}');
+    await ledger.record(LedgerRecord(id: rec.id, status: _doneStatus, time: DateTime.now(), name: rec.name, path: rec.path, sha256: rec.sha256, size: rec.size, key: rec.key));
+    _addLog(deleteMode == DeleteMode.keep ? '✓ Copia confirmada (se conserva en la nube): ${rec.name}' : '✓ Borrado pendiente completado: ${rec.name}');
     _emit((_) => _with(migrated: _p.migrated + 1));
     return true;
   }
 
+  Future<void> _runRecent() async {
+    _emit((_) => _with(state: EngineState.running, message: 'Buscando fotos nuevas…', failed: 0));
+    try {
+      await _tmpDir.create(recursive: true);
+      await _finishPendingDeletes();
+      final found = await _checkRecent();
+      if (found > 0) _addLog('Fotos nuevas traídas: $found');
+      _emit((_) => _with(
+          state: _pauseRequested ? EngineState.paused : EngineState.finished,
+          message: _pauseRequested ? 'En pausa.' : '¡Al día! Todas tus fotos están en la laptop.',
+          currentName: null,
+          currentThumb: null,
+          currentReceived: 0,
+          currentTotal: null,
+          bytesPerSecond: 0));
+    } on CloudAuthException catch (e) {
+      _emit((_) => _with(state: EngineState.needsLogin, message: e.toString(), bytesPerSecond: 0));
+    } catch (e) {
+      _addLog('La revisión de fotos nuevas falló: $e');
+      _emit((_) => _with(state: EngineState.error, message: '$e', bytesPerSecond: 0));
+    }
+  }
+
+  /// Revisa solo lo más reciente (primeras páginas) y trae lo que falte.
+  /// Se detiene en cuanto una página no tiene nada pendiente.
+  Future<int> _checkRecent({int maxPages = 10}) async {
+    var processed = 0;
+    String? cursor;
+    for (var page = 0; page < maxPages && !_pauseRequested; page++) {
+      final src = source;
+      final p = src is RecentCloudSource ? await (src as RecentCloudSource).listRecent(cursor) : await src.listPage(cursor);
+      cursor = p.nextCursor;
+      final pending = <CloudItem>[];
+      for (final item in p.items) {
+        final id = _ledgerId(item);
+        if (ledger.isFinished(id) || !item.isOwned) continue;
+        final rec = ledger[id];
+        if (rec != null && rec.attempts >= maxAttemptsPerItem) continue;
+        if (rec != null && rec.status == ItemStatus.saved) {
+          await _retryDelete(rec);
+          continue;
+        }
+        pending.add(item);
+      }
+      if (pending.isEmpty) break;
+      _emit((_) => _with(found: _p.found + pending.length));
+      for (final item in await source.resolve(pending)) {
+        if (_pauseRequested) break;
+        if (await _processOne(item)) processed++;
+      }
+      if (cursor == null || cursor.isEmpty) break;
+    }
+    return processed;
+  }
+
+  ItemStatus get _doneStatus => deleteMode == DeleteMode.keep ? ItemStatus.kept : ItemStatus.deleted;
+
   Future<void> _deleteRemote(CloudItem item) async {
+    if (deleteMode == DeleteMode.keep) return;
     await source.trash([item]);
     if (deleteMode == DeleteMode.permanent) {
       if (!source.canDeletePermanently) {
@@ -468,9 +543,9 @@ class MigrationEngine {
       _addLog('✓ Guardado y verificado: ${p.relative(target.path, from: layout.root)}');
 
       // 3) Ahora sí: borrar el original de la nube.
-      _emit((_) => _with(message: 'Borrando de la nube $name'));
+      if (deleteMode != DeleteMode.keep) _emit((_) => _with(message: 'Borrando de la nube $name'));
       await _deleteRemote(item);
-      await ledger.record(LedgerRecord(id: id, status: ItemStatus.deleted, time: DateTime.now(), name: name, path: target.path, sha256: v2.sha256, size: v2.size, key: item.deleteKey));
+      await ledger.record(LedgerRecord(id: id, status: _doneStatus, time: DateTime.now(), name: name, path: target.path, sha256: v2.sha256, size: v2.size, key: item.deleteKey));
       _emit((_) => _with(migrated: _p.migrated + 1, bytes: _p.bytes + (v2.size ?? 0)));
       return true;
     } on CloudAuthException {

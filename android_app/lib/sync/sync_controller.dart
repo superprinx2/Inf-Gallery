@@ -24,6 +24,9 @@ class SyncNative {
   static Future<void> requestManageMedia() => _ch.invokeMethod('requestManageMedia').catchError((_) => null);
   static Future<List<String>> deleteMedia(List<String> uris) async =>
       ((await _ch.invokeMethod<List>('deleteMedia', {'uris': uris}).catchError((_) => null)) ?? const []).whereType<String>().toList();
+  /// Abre el instalador de Android con el APK descargado. Devuelve 'started' o 'needs_permission'.
+  static Future<String?> installApk(String path) => _ch.invokeMethod<String>('installApk', {'path': path}).catchError((_) => null);
+  static Future<String?> contentUriFor(String path) => _ch.invokeMethod<String>('contentUriFor', {'path': path}).catchError((_) => null);
   static Future<String?> deviceName() => _ch.invokeMethod<String>('deviceName').catchError((_) => null);
 }
 
@@ -56,7 +59,7 @@ class LocalMoveProgress {
 
 const Object _keep = Object();
 
-/// Lógica de sincronización del celular (Galería Infinite).
+/// Lógica de sincronización del celular (Inf Gallery).
 class SyncController extends ChangeNotifier {
   SyncController._();
 
@@ -81,6 +84,12 @@ class SyncController extends ChangeNotifier {
   final Set<String> _sentKeys = {};
 
   bool get isActive => _heartbeat != null;
+
+  /// Cliente hacia la laptop (null si no está vinculada).
+  SyncClient? get client {
+    if (_client == null && pairing != null) _client = SyncClient(pairing!);
+    return _client;
+  }
 
   EngineProgress get cloudProgress {
     final p = pcStatus['progress'];
@@ -117,7 +126,7 @@ class SyncController extends ChangeNotifier {
       if (raw.trim().toUpperCase().startsWith('GI:')) {
         return 'El código está incompleto o mal escrito. Debe verse así: GI:192.168.1.5:47810:… (cópialo tal cual aparece en la laptop).';
       }
-      return 'Ese código no es de Galería Infinite. Escanea el QR que muestra el programa en tu laptop.';
+      return 'Ese código no es de Inf Gallery. Escanea el QR que muestra el programa en tu laptop.';
     }
     _client?.close();
     final client = SyncClient(info);

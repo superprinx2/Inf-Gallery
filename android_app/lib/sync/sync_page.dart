@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:aves/model/source/collection_source.dart';
+import 'package:aves/sync/gi_updates.dart';
+import 'package:aves/sync/pc_photos_page.dart';
 import 'package:aves/sync/scan_page.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:gi_core/gi_core.dart';
@@ -36,7 +38,7 @@ String formatBytes(num b) {
   return '${v.toStringAsFixed(v >= 100 ? 0 : 1)} ${u[i]}';
 }
 
-/// Pantalla "Sincronizar con PC" de Galería Infinite.
+/// Pantalla "Sincronizar con PC" de Inf Gallery.
 class GiSyncPage extends StatefulWidget {
   static const routeName = '/gi_sync';
 
@@ -177,6 +179,7 @@ class _GiSyncPageState extends State<GiSyncPage> {
             children: [
               _Hero(controller: c),
               const SizedBox(height: 16),
+              if (c.pairing == null) ...[const GiUpdateTile(), const SizedBox(height: 16)],
               if (c.pairing == null) _UnpairedCard(onScan: _scan, onManual: _manual) else ...[
                 _LinkCard(controller: c, onScan: _scan),
                 if (!_batteryOk) ...[
@@ -185,7 +188,7 @@ class _GiSyncPageState extends State<GiSyncPage> {
                     key: const Key('batteryBanner'),
                     icon: Icons.battery_alert_rounded,
                     color: GiColors.amber,
-                    text: 'Para que siga funcionando con el celular bloqueado, permite que Galería Infinite ignore el ahorro de batería.',
+                    text: 'Para que siga funcionando con el celular bloqueado, permite que Inf Gallery ignore el ahorro de batería.',
                     action: 'Permitir',
                     onAction: () async {
                       await SyncNative.requestIgnoreBattery();
@@ -194,6 +197,24 @@ class _GiSyncPageState extends State<GiSyncPage> {
                     },
                   ),
                 ],
+                const SizedBox(height: 16),
+                Card(
+                  child: ListTile(
+                    key: const Key('btnOpenPcPhotos'),
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(gradient: GiColors.gradient, borderRadius: BorderRadius.circular(12)),
+                      child: const Icon(Icons.photo_library_rounded, color: Colors.white),
+                    ),
+                    title: const Text('Ver las fotos de mi PC', style: TextStyle(fontWeight: FontWeight.w800)),
+                    subtitle: const Text('Desde el celular, como una galería. Lo que veas queda guardado para verlo sin conexión.'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      settings: const RouteSettings(name: GiPcPhotosPage.routeName),
+                      builder: (_) => GiPcPhotosPage(controller: c),
+                    )),
+                  ),
+                ),
                 const SizedBox(height: 16),
                 _CloudCard(controller: c, onError: (m) => _snack(m, error: true)),
                 const SizedBox(height: 16),
@@ -243,6 +264,8 @@ class _GiSyncPageState extends State<GiSyncPage> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 16),
+                const GiUpdateTile(),
               ],
             ],
           ),
@@ -268,7 +291,7 @@ class _Hero extends StatelessWidget {
           const SizedBox(width: 14),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Galería Infinite', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
+              const Text('Inf Gallery', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
               Text(
                 connected ? 'Tu celular y tu laptop están sincronizados' : 'Pasa tus fotos de Google Fotos y del celular a tu laptop',
                 style: const TextStyle(color: Colors.white),
@@ -298,7 +321,7 @@ class _UnpairedCard extends StatelessWidget {
           const Text('Conecta con tu laptop', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
           const Text(
-            '1. Abre el programa Galería Infinite en tu laptop.\n'
+            '1. Abre el programa Inf Gallery en tu laptop.\n'
             '2. Conecta ambos al mismo Wi-Fi.\n'
             '3. Escanea el código QR que aparece en la pantalla.',
             style: TextStyle(height: 1.5),
@@ -518,7 +541,11 @@ class _CloudCard extends StatelessWidget {
           ]),
           const SizedBox(height: 6),
           Text(
-            c.deleteMode == 'permanent' ? 'Modo: borrado permanente tras verificar cada foto' : 'Modo: enviar a la papelera tras verificar cada foto',
+            switch (c.deleteMode) {
+              'permanent' => 'Modo: borrado permanente tras verificar cada foto',
+              'keep' => 'Modo: solo copiar (se conservan en Google Fotos)',
+              _ => 'Modo: enviar a la papelera tras verificar cada foto',
+            },
             style: const TextStyle(fontSize: 12),
             textAlign: TextAlign.center,
           ),

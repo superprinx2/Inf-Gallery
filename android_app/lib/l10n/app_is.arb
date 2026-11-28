@@ -210,7 +210,7 @@
     "settingsActionExport": "Flytja út",
     "filterNoTagLabel": "Ómerkt",
     "viewerInfoViewXmlLinkText": "Skoða XML",
-    "appName": "Galería Infinite",
+    "appName": "Inf Gallery",
     "sortOrderOldestFirst": "Elsta fyrst",
     "collectionRenameFailureFeedback": "{count, plural, =1{Mistókst að endurnefna 1 atriði} other{Mistókst að endurnefna {count} atriðum}}",
     "@collectionRenameFailureFeedback": {
@@ -585,7 +585,7 @@
     "settingsDisplaySectionTitle": "Birting",
     "settingsSlideshowTransitionTile": "Millifærsla",
     "settingsPageTitle": "Stillingar",
-    "welcomeMessage": "Velkomin í Galería Infinite",
+    "welcomeMessage": "Velkomin í Inf Gallery",
     "subtitlePositionTop": "Efst",
     "menuActionSelectNone": "Velja ekkert",
     "showButtonLabel": "BIRTA",

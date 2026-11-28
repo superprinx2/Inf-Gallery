@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'google/google_photos_source.dart';
 import 'services/app_controller.dart';
+import 'services/desktop_shell.dart';
+import 'services/update_controller.dart';
+import 'ui/update_dialogs.dart';
 import 'ui/home_page.dart';
 import 'ui/theme.dart';
 
@@ -26,22 +29,15 @@ class PrefsSettings implements SettingsStore {
   }
 }
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  await windowManager.ensureInitialized();
-  await windowManager.waitUntilReadyToShow(
-    const WindowOptions(
-      title: 'Galería Infinite',
-      size: Size(1320, 900),
-      minimumSize: Size(760, 640),
-      center: true,
-      backgroundColor: GiColors.bg,
-    ),
-    () async {
-      await windowManager.show();
-      await windowManager.focus();
-    },
-  );
+  late final AppController controller;
+  final shell = DesktopShell(onQuit: () => controller.dispose());
+
+  // Si ya está abierto (por ejemplo, en la bandeja), solo se muestra esa ventana.
+  if (!await shell.ensureSingleInstance()) exit(0);
+
+  await shell.init(startHidden: args.contains('--minimized'), iconPath: 'assets/app_icon.ico');
 
   final prefs = await SharedPreferences.getInstance();
   final settings = PrefsSettings(prefs);
@@ -50,33 +46,50 @@ Future<void> main() async {
     final raw = settings.getString('learnedPurge');
     if (raw != null) learned = LearnedAction.fromJson(jsonDecode(raw));
   } catch (_) {}
-  final controller = AppController(
-      settings: settings, google: GooglePhotosConnector(learnedPurge: learned));
+  controller = AppController(
+    settings: settings,
+    google: GooglePhotosConnector(learnedPurge: learned),
+    autoStartReader: DesktopShell.isAutoStartEnabled,
+    autoStartWriter: DesktopShell.setAutoStart,
+  );
   unawaited(controller.init());
 
+  final updates = UpdateController(
+    settings: settings,
+    runInstaller: (installer) async {
+      // Instalación silenciosa; el instalador vuelve a abrir el programa al terminar.
+      await Process.start(installer.path, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS'], mode: ProcessStartMode.detached);
+      await shell.quit();
+    },
+  );
+  Timer(const Duration(seconds: 4), () => updates.checkOnStartup());
+
   FlutterError.onError = (details) => FlutterError.presentError(details);
-  runApp(GaleriaInfiniteApp(controller: controller));
+  runApp(GaleriaInfiniteApp(controller: controller, updates: updates));
 }
 
 class GaleriaInfiniteApp extends StatelessWidget {
   final AppController controller;
   final FolderPicker? pickFolder;
   final FolderOpener? openFolder;
+  final UpdateController? updates;
 
-  const GaleriaInfiniteApp(
-      {super.key, required this.controller, this.pickFolder, this.openFolder});
+  const GaleriaInfiniteApp({super.key, required this.controller, this.pickFolder, this.openFolder, this.updates});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Galería Infinite',
+      title: 'Inf Gallery',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
-      home: HomePage(
-        controller: controller,
-        pickFolder: pickFolder ??
-            () => getDirectoryPath(confirmButtonText: 'Usar esta carpeta'),
-        openFolder: openFolder ?? openInExplorer,
+      home: UpdatePromptHost(
+        updates: updates,
+        child: HomePage(
+          updates: updates,
+          controller: controller,
+          pickFolder: pickFolder ?? () => getDirectoryPath(confirmButtonText: 'Usar esta carpeta'),
+          openFolder: openFolder ?? openInExplorer,
+        ),
       ),
     );
   }

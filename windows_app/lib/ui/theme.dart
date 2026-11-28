@@ -25,10 +25,7 @@ ThemeData buildTheme() {
   final base = ThemeData(
     useMaterial3: true,
     brightness: Brightness.dark,
-    colorScheme: ColorScheme.fromSeed(
-        seedColor: GiColors.violet,
-        brightness: Brightness.dark,
-        surface: GiColors.card),
+    colorScheme: ColorScheme.fromSeed(seedColor: GiColors.violet, brightness: Brightness.dark, surface: GiColors.card),
     scaffoldBackgroundColor: GiColors.bg,
     fontFamily: 'Segoe UI',
   );
@@ -47,8 +44,7 @@ ThemeData buildTheme() {
         side: const BorderSide(color: GiColors.cardBorder),
       ),
     ),
-    tooltipTheme:
-        const TooltipThemeData(waitDuration: Duration(milliseconds: 400)),
+    tooltipTheme: const TooltipThemeData(waitDuration: Duration(milliseconds: 400)),
   );
 }
 
@@ -61,14 +57,7 @@ class StepCard extends StatelessWidget {
   final Widget? trailing;
   final bool done;
 
-  const StepCard(
-      {super.key,
-      this.step,
-      required this.title,
-      required this.icon,
-      required this.child,
-      this.trailing,
-      this.done = false});
+  const StepCard({super.key, this.step, required this.title, required this.icon, required this.child, this.trailing, this.done = false});
 
   @override
   Widget build(BuildContext context) {
@@ -77,16 +66,8 @@ class StepCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: GiColors.card,
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-            color: done
-                ? GiColors.green.withValues(alpha: 0.5)
-                : GiColors.cardBorder),
-        boxShadow: [
-          BoxShadow(
-              color: Colors.black.withValues(alpha: 0.25),
-              blurRadius: 24,
-              offset: const Offset(0, 10))
-        ],
+        border: Border.all(color: done ? GiColors.green.withValues(alpha: 0.5) : GiColors.cardBorder),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 24, offset: const Offset(0, 10))],
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -103,19 +84,11 @@ class StepCard extends StatelessWidget {
                     color: done ? GiColors.green : null,
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(done ? Icons.check_rounded : icon,
-                      color: Colors.white, size: 20),
+                  child: Icon(done ? Icons.check_rounded : icon, color: Colors.white, size: 20),
                 ),
                 const SizedBox(width: 12),
-                if (step != null)
-                  Text('Paso $step · ',
-                      style: const TextStyle(
-                          color: GiColors.textDim,
-                          fontWeight: FontWeight.w600)),
-                Expanded(
-                    child: Text(title,
-                        style: const TextStyle(
-                            fontSize: 17, fontWeight: FontWeight.w700))),
+                if (step != null) Text('Paso $step · ', style: const TextStyle(color: GiColors.textDim, fontWeight: FontWeight.w600)),
+                Expanded(child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
                 if (trailing != null) trailing!,
               ],
             ),

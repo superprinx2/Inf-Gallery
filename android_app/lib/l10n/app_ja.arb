@@ -1,6 +1,6 @@
 {
-    "appName": "Galería Infinite",
-    "welcomeMessage": "Galería Infiniteへようこそ",
+    "appName": "Inf Gallery",
+    "welcomeMessage": "Inf Galleryへようこそ",
     "welcomeOptional": "オプション",
     "welcomeTermsToggle": "利用規約に同意する",
     "itemCount": "{count, plural, other{{count} 件のアイテム}}",

@@ -16,7 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 
 /**
- * Galería Infinite: servicio en primer plano que mantiene viva la sincronización
+ * Inf Gallery: servicio en primer plano que mantiene viva la sincronización
  * con la laptop aunque el celular esté bloqueado. Muestra una notificación fija
  * y retiene el Wi-Fi y la CPU. Solo se detiene cuando el usuario lo detiene
  * (botón "Detener" o al cerrar la app).
@@ -98,7 +98,7 @@ class SyncForegroundService : Service() {
         val stopPi = PendingIntent.getService(this, 1, Intent(this, SyncForegroundService::class.java).setAction(ACTION_STOP), piFlags)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Galería Infinite · Sincronizando con tu PC")
+            .setContentTitle("Inf Gallery · Sincronizando con tu PC")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOngoing(true)

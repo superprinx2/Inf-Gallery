@@ -1,7 +1,7 @@
 {
-    "welcomeMessage": "Velkommen til Galería Infinite",
+    "welcomeMessage": "Velkommen til Inf Gallery",
     "welcomeOptional": "Valgfri",
-    "appName": "Galería Infinite",
+    "appName": "Inf Gallery",
     "welcomeTermsToggle": "Jeg accepterer vilkårene og betingelserne",
     "itemCount": "{count, plural, =1{{count} element} other{{count} elementer}}",
     "@itemCount": {

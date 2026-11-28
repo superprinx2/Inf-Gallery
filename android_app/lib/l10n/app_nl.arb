@@ -1,6 +1,6 @@
 {
-    "appName": "Galería Infinite",
-    "welcomeMessage": "Welkom bij Galería Infinite",
+    "appName": "Inf Gallery",
+    "welcomeMessage": "Welkom bij Inf Gallery",
     "welcomeOptional": "Optioneel",
     "welcomeTermsToggle": "Ik ga akkoord met de voorwaarden",
     "itemCount": "{count, plural, =1{{count} item} other{{count} items}}",

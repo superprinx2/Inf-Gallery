@@ -36,7 +36,7 @@ class PairingInfo {
   /// `GI:192.168.1.5,10.0.0.2:47810:TOKEN`
   String encodeManual() => 'GI:${hosts.join(',')}:$port:$token';
 
-  /// Devuelve `null` si el texto no es un QR válido de Galería Infinite.
+  /// Devuelve `null` si el texto no es un QR válido de Inf Gallery.
   static PairingInfo? tryDecode(String? raw) {
     if (raw == null || raw.isEmpty || raw.length > 4096) return null;
     final trimmed = raw.trim();

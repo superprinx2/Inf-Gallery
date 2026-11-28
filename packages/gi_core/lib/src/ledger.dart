@@ -17,6 +17,9 @@ enum ItemStatus {
 
   /// Se omitió a propósito (p. ej. no es tuyo o es un formato no soportado).
   skipped,
+
+  /// Copiado y verificado; el original se conserva en la nube (modo "solo copiar").
+  kept,
 }
 
 class LedgerRecord {
@@ -138,7 +141,7 @@ class Ledger {
 
   bool isFinished(String id) {
     final s = _latest[id]?.status;
-    return s == ItemStatus.deleted || s == ItemStatus.skipped;
+    return s == ItemStatus.deleted || s == ItemStatus.skipped || s == ItemStatus.kept;
   }
 
   Iterable<LedgerRecord> get records => _latest.values;
@@ -148,13 +151,16 @@ class Ledger {
   int count(ItemStatus status) => withStatus(status).length;
 
   int get totalBytesSaved => _latest.values
-      .where((r) => r.status == ItemStatus.saved || r.status == ItemStatus.deleted)
+      .where((r) => r.status == ItemStatus.saved || r.status == ItemStatus.deleted || r.status == ItemStatus.kept)
       .fold(0, (sum, r) => sum + (r.size ?? 0));
+
+  /// Elementos ya copiados a la laptop (con o sin borrar el original).
+  int get migratedCount => count(ItemStatus.deleted) + count(ItemStatus.kept);
 
   /// Busca si ya tenemos guardado un archivo con este hash (evita duplicados).
   LedgerRecord? findBySha(String sha256) {
     for (final r in _latest.values) {
-      if (r.sha256 == sha256 && (r.status == ItemStatus.saved || r.status == ItemStatus.deleted)) return r;
+      if (r.sha256 == sha256 && (r.status == ItemStatus.saved || r.status == ItemStatus.deleted || r.status == ItemStatus.kept)) return r;
     }
     return null;
   }

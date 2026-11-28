@@ -53,11 +53,21 @@ class FakeGoogle implements GoogleConnector {
   bool get isLearning => learning;
   @override
   bool get canDeletePermanently => learnedPurge != null;
+  bool lastOpenMinimized = false;
+  int recentCalls = 0;
+
   @override
-  Future<void> openBrowser() async {
+  Future<CloudPage> listRecent(String? cursor) async {
+    recentCalls++;
+    final vis = order.reversed.where((id) => !trashed.contains(id)).toList();
+    return CloudPage(vis.take(50).map((id) => CloudItem(id: id, deleteKey: 'k$id')).toList(), null);
+  }
+
+  @override
+  Future<void> openBrowser({bool minimized = false}) async {
+    lastOpenMinimized = minimized;
     opened++;
-    if (state == GoogleConnState.disconnected)
-      state = GoogleConnState.browserOpen;
+    if (state == GoogleConnState.disconnected) state = GoogleConnState.browserOpen;
   }
 
   @override
@@ -72,34 +82,23 @@ class FakeGoogle implements GoogleConnector {
   @override
   Future<CloudPage> listPage(String? cursor) async {
     final vis = order.where((id) => !trashed.contains(id)).toList();
-    return CloudPage(
-        vis.take(50).map((id) => CloudItem(id: id, deleteKey: 'k$id')).toList(),
-        null);
+    return CloudPage(vis.take(50).map((id) => CloudItem(id: id, deleteKey: 'k$id')).toList(), null);
   }
 
   @override
-  Future<List<CloudItem>> resolve(List<CloudItem> items) async => items
-      .map((i) => i.copyWith(
-          fileName: '${i.id}.jpg',
-          size: files[i.id]!.length,
-          taken: DateTime(2022, 8, 1)))
-      .toList();
+  Future<List<CloudItem>> resolve(List<CloudItem> items) async => items.map((i) => i.copyWith(fileName: '${i.id}.jpg', size: files[i.id]!.length, taken: DateTime(2022, 8, 1))).toList();
 
   @override
-  Future<void> download(CloudItem item, File target,
-      {void Function(int, int?)? onProgress, CancelToken? cancel}) async {
-    if (downloadDelay > Duration.zero)
-      await Future<void>.delayed(downloadDelay);
+  Future<void> download(CloudItem item, File target, {void Function(int, int?)? onProgress, CancelToken? cancel}) async {
+    if (downloadDelay > Duration.zero) await Future<void>.delayed(downloadDelay);
     await target.writeAsBytes(files[item.id]!);
     onProgress?.call(files[item.id]!.length, files[item.id]!.length);
   }
 
   @override
-  Future<void> trash(List<CloudItem> items) async =>
-      trashed.addAll(items.map((e) => e.id));
+  Future<void> trash(List<CloudItem> items) async => trashed.addAll(items.map((e) => e.id));
   @override
-  Future<void> deletePermanently(List<CloudItem> items) async =>
-      purged.addAll(items.map((e) => e.id));
+  Future<void> deletePermanently(List<CloudItem> items) async => purged.addAll(items.map((e) => e.id));
 }
 
 void main() {
@@ -108,10 +107,10 @@ void main() {
   late AppController controller;
   late MemorySettings settings;
   String? nextPick;
+  var fakeAutoStart = false;
   final opened = <String>[];
 
-  Future<void> boot(WidgetTester tester,
-      {Size size = const Size(1400, 1000)}) async {
+  Future<void> boot(WidgetTester tester, {Size size = const Size(1400, 1000)}) async {
     // flutter_test bloquea HTTP por defecto (responde 400); aquí usamos la red local real.
     HttpOverrides.global = null;
     tester.view.physicalSize = size;
@@ -122,10 +121,17 @@ void main() {
       google = FakeGoogle();
       settings = MemorySettings();
       controller = AppController(
-          settings: settings,
-          google: google,
-          enableDiscovery: false,
-          preferredPort: 0);
+        settings: settings,
+        google: google,
+        enableDiscovery: false,
+        preferredPort: 0,
+        watchInterval: const Duration(minutes: 10),
+        autoStartReader: () async => fakeAutoStart,
+        autoStartWriter: (v) async {
+          fakeAutoStart = v;
+          return true;
+        },
+      );
       await controller.init();
     });
     await tester.pumpWidget(GaleriaInfiniteApp(
@@ -141,8 +147,7 @@ void main() {
     var done = false;
     controller.dispose().whenComplete(() => done = true);
     for (var i = 0; i < 200 && !done; i++) {
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(done, isTrue, reason: 'el programa debe cerrarse sin colgarse');
@@ -161,11 +166,9 @@ void main() {
   }
 
   /// Espera (con E/S real) hasta que se cumpla la condición.
-  Future<void> waitUntil(WidgetTester tester, bool Function() cond,
-      {int maxCycles = 2500}) async {
+  Future<void> waitUntil(WidgetTester tester, bool Function() cond, {int maxCycles = 2500}) async {
     for (var i = 0; i < maxCycles && !cond(); i++) {
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump(const Duration(milliseconds: 30));
     }
     await tester.pump(const Duration(milliseconds: 700));
@@ -175,14 +178,12 @@ void main() {
   Future<void> settle(WidgetTester tester, [int ms = 300]) async {
     final steps = (ms / 40).ceil().clamp(4, 50);
     for (var i = 0; i < steps; i++) {
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
       await tester.pump(const Duration(milliseconds: 60));
     }
   }
 
-  testWidgets('pantalla inicial: QR, esperando sincronización y pasos',
-      (tester) async {
+  testWidgets('pantalla inicial: QR, esperando sincronización y pasos', (tester) async {
     await boot(tester);
     expect(find.byKey(const Key('pairingQr')), findsOneWidget);
     expect(find.text('Esperando sincronización…'), findsOneWidget);
@@ -197,8 +198,7 @@ void main() {
     await shutdown(tester);
   });
 
-  testWidgets('Empezar sin carpeta → aviso claro, no se cuelga',
-      (tester) async {
+  testWidgets('Empezar sin carpeta → aviso claro, no se cuelga', (tester) async {
     await boot(tester);
     await tester.tap(find.byKey(const Key('btnStart')));
     await settle(tester);
@@ -206,8 +206,7 @@ void main() {
     await shutdown(tester);
   });
 
-  testWidgets('Elegir carpeta / cancelar / carpeta inválida / abrir carpeta',
-      (tester) async {
+  testWidgets('Elegir carpeta / cancelar / carpeta inválida / abrir carpeta', (tester) async {
     await boot(tester);
     // Cancelar el selector: no cambia nada
     nextPick = null;
@@ -215,8 +214,7 @@ void main() {
     await settle(tester);
     expect(find.text('Aún no elegiste una carpeta'), findsOneWidget);
     // Carpeta inválida
-    final blocker = File(p.join(tmp.path, 'soy_un_archivo'))
-      ..writeAsStringSync('x');
+    final blocker = File(p.join(tmp.path, 'soy_un_archivo'))..writeAsStringSync('x');
     nextPick = p.join(blocker.path, 'sub');
     await tester.tap(find.byKey(const Key('btnChooseFolder')));
     await settle(tester);
@@ -234,8 +232,7 @@ void main() {
     await shutdown(tester);
   });
 
-  testWidgets('Conectar Google Fotos: abre navegador y detecta la sesión',
-      (tester) async {
+  testWidgets('Conectar Google Fotos: abre navegador y detecta la sesión', (tester) async {
     await boot(tester);
     await tester.tap(find.byKey(const Key('btnConnectGoogle')));
     await settle(tester);
@@ -245,26 +242,17 @@ void main() {
     google.account = 'usuario@gmail.com';
     await tester.tap(find.byKey(const Key('btnConnectGoogle')));
     await settle(tester, 600);
-    debugPrint(
-        'STATE=${controller.googleState} acct=${controller.googleAccount} err=${controller.googleError} opened=${google.opened}');
+    debugPrint('STATE=${controller.googleState} acct=${controller.googleAccount} err=${controller.googleError} opened=${google.opened}');
     expect(find.text('Conectado como usuario@gmail.com'), findsOneWidget);
     await shutdown(tester);
   });
 
-  testWidgets('Emparejar desde el celular muestra check verde y el modelo',
-      (tester) async {
+  testWidgets('Emparejar desde el celular muestra check verde y el modelo', (tester) async {
     await boot(tester);
     await tester.runAsync(() async {
       final info = PairingInfo.tryDecode(controller.qrPayload)!;
-      final client = SyncClient(PairingInfo(
-          pcName: info.pcName,
-          hosts: ['127.0.0.1'],
-          port: info.port,
-          token: info.token));
-      await client.pair(const DeviceInfo(
-          name: 'Celular de Ana',
-          model: 'Galaxy S25',
-          manufacturer: 'Samsung'));
+      final client = SyncClient(PairingInfo(pcName: info.pcName, hosts: ['127.0.0.1'], port: info.port, token: info.token));
+      await client.pair(const DeviceInfo(name: 'Celular de Ana', model: 'Galaxy S25', manufacturer: 'Samsung'));
       client.close();
     });
     await tester.pump();
@@ -275,8 +263,7 @@ void main() {
     await shutdown(tester);
   });
 
-  testWidgets('Migración completa: descarga, verifica, borra y muestra 100%',
-      (tester) async {
+  testWidgets('Migración completa: descarga, verifica, borra y muestra 100%', (tester) async {
     await boot(tester);
     google.add(12);
     google.state = GoogleConnState.loggedIn;
@@ -286,14 +273,12 @@ void main() {
     });
     await tester.pump();
     await tester.tap(find.byKey(const Key('btnStart')));
-    await waitUntil(
-        tester, () => controller.progress.state == EngineState.finished);
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
     expect(controller.progress.state, EngineState.finished);
     expect(google.trashed.length, 12);
     expect(find.text('¡Migración completa!'), findsOneWidget);
     expect(find.text('100%'), findsOneWidget);
-    final saved =
-        Directory(p.join(tmp.path, 'Destino', '2022', '08-Agosto')).listSync();
+    final saved = Directory(p.join(tmp.path, 'Destino', '2022', '08-Agosto')).listSync();
     expect(saved.length, 12);
     // Registro de actividad
     await tester.ensureVisible(find.byKey(const Key('logTile')));
@@ -324,16 +309,13 @@ void main() {
     expect(find.text('Continuar migración'), findsOneWidget);
     google.downloadDelay = Duration.zero;
     await tester.tap(find.byKey(const Key('btnStart')));
-    await waitUntil(
-        tester, () => controller.progress.state == EngineState.finished);
-    if (google.trashed.length != 30)
-      debugPrint(controller.progress.log.join(' | '));
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
+    if (google.trashed.length != 30) debugPrint(controller.progress.log.join(' | '));
     expect(google.trashed.length, 30);
     await shutdown(tester);
   });
 
-  testWidgets('Ajustes: borrado permanente con confirmación y aprendizaje',
-      (tester) async {
+  testWidgets('Ajustes: borrado permanente con confirmación y aprendizaje', (tester) async {
     await boot(tester);
     google.state = GoogleConnState.loggedIn;
     await tester.runAsync(() => controller.connectGoogle());
@@ -361,15 +343,13 @@ void main() {
     expect(find.byKey(const Key('btnStopLearn')), findsOneWidget);
     google.simulateUserTeaches();
     await settle(tester);
-    expect(find.text('Aprendido: ya sé borrar de forma permanente'),
-        findsOneWidget);
+    expect(find.text('Aprendido: ya sé borrar de forma permanente'), findsOneWidget);
     expect(settings.data['learnedPurge'], isNotNull);
     // Olvidar
     await tester.ensureVisible(find.byKey(const Key('btnForgetLearn')));
     await tester.tap(find.byKey(const Key('btnForgetLearn')));
     await settle(tester);
-    expect(controller.deleteMode, DeleteMode.trash,
-        reason: 'sin aprendizaje vuelve a papelera');
+    expect(controller.deleteMode, DeleteMode.trash, reason: 'sin aprendizaje vuelve a papelera');
     // Volver a papelera explícitamente
     await tester.ensureVisible(find.byKey(const Key('optTrash')));
     await tester.tap(find.byKey(const Key('optTrash')));
@@ -380,6 +360,8 @@ void main() {
     await tester.tap(find.byKey(const Key('optFlat')));
     await settle(tester);
     expect(controller.folderLayout, FolderLayout.flat);
+    await tester.ensureVisible(find.byKey(const Key('optYearMonth')));
+    await pumpFor(tester);
     await tester.tap(find.byKey(const Key('optYearMonth')));
     await settle(tester);
     expect(controller.folderLayout, FolderLayout.yearMonth);
@@ -392,8 +374,7 @@ void main() {
     await shutdown(tester);
   });
 
-  testWidgets('Migración con borrado permanente usa lo aprendido',
-      (tester) async {
+  testWidgets('Migración con borrado permanente usa lo aprendido', (tester) async {
     await boot(tester);
     google.add(5);
     google.state = GoogleConnState.loggedIn;
@@ -406,14 +387,12 @@ void main() {
     await tester.pump();
     expect(find.text('Borrado permanente'), findsOneWidget);
     await tester.tap(find.byKey(const Key('btnStart')));
-    await waitUntil(
-        tester, () => controller.progress.state == EngineState.finished);
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
     expect(google.purged.length, 5);
     await shutdown(tester);
   });
 
-  testWidgets('Permanente sin aprender: no deja empezar y explica por qué',
-      (tester) async {
+  testWidgets('Permanente sin aprender: no deja empezar y explica por qué', (tester) async {
     await boot(tester);
     google.state = GoogleConnState.loggedIn;
     await tester.runAsync(() async {
@@ -440,8 +419,7 @@ void main() {
     await tester.tap(find.byKey(const Key('btnConfirmUnpair')));
     await settle(tester);
     expect(controller.token, isNot(before));
-    expect(
-        PairingInfo.tryDecode(controller.qrPayload)!.token, controller.token);
+    expect(PairingInfo.tryDecode(controller.qrPayload)!.token, controller.token);
     await tester.tap(find.byKey(const Key('btnCloseSettings')));
     await pumpFor(tester);
     await shutdown(tester);
@@ -451,35 +429,121 @@ void main() {
     await boot(tester, size: const Size(780, 680));
     expect(tester.takeException(), isNull);
     expect(find.byKey(const Key('pairingQr')), findsOneWidget);
-    await tester.drag(
-        find.byType(SingleChildScrollView).first, const Offset(0, -1500));
+    await tester.drag(find.byType(SingleChildScrollView).first, const Offset(0, -1500));
     await tester.pump();
     expect(find.byKey(const Key('btnStart')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await shutdown(tester);
   });
 
-  testWidgets('Recibir fotos del celular actualiza el contador',
-      (tester) async {
+  testWidgets('Recibir fotos del celular actualiza el contador', (tester) async {
     await boot(tester);
     await tester.runAsync(() async {
       await controller.chooseDestination(p.join(tmp.path, 'D5'));
       final info = PairingInfo.tryDecode(controller.qrPayload)!;
-      final client = SyncClient(PairingInfo(
-          pcName: info.pcName,
-          hosts: ['127.0.0.1'],
-          port: info.port,
-          token: info.token));
-      final f = File(p.join(tmp.path, 'x.jpg'))
-        ..writeAsBytesSync(jpeg(4000, 9));
-      await client.upload(f,
-          name: 'IMG_9.jpg',
-          sha256: await SyncClient.sha256OfFile(f),
-          taken: DateTime(2020, 2, 2));
+      final client = SyncClient(PairingInfo(pcName: info.pcName, hosts: ['127.0.0.1'], port: info.port, token: info.token));
+      final f = File(p.join(tmp.path, 'x.jpg'))..writeAsBytesSync(jpeg(4000, 9));
+      await client.upload(f, name: 'IMG_9.jpg', sha256: await SyncClient.sha256OfFile(f), taken: DateTime(2020, 2, 2));
       client.close();
     });
     await tester.pump();
     expect(find.textContaining('Del celular: 1 archivos'), findsOneWidget);
+    await shutdown(tester);
+  });
+
+  testWidgets('Solo copiar: migra sin borrar nada de Google Fotos', (tester) async {
+    await boot(tester);
+    google.add(4);
+    google.state = GoogleConnState.loggedIn;
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'K'));
+      await controller.connectGoogle();
+    });
+    await tester.tap(find.byKey(const Key('btnSettings')));
+    await pumpFor(tester);
+    await tester.ensureVisible(find.byKey(const Key('optKeep')));
+    await tester.tap(find.byKey(const Key('optKeep')));
+    await settle(tester);
+    expect(controller.deleteMode, DeleteMode.keep);
+    expect(settings.data['deleteMode'], 'keep');
+    await tester.tap(find.byKey(const Key('btnCloseSettings')));
+    await pumpFor(tester);
+    expect(find.text('Solo copiar'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('btnStart')));
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
+    expect(google.trashed, isEmpty);
+    expect(Directory(p.join(tmp.path, 'K', '2022', '08-Agosto')).listSync().length, 4);
+    await shutdown(tester);
+  });
+
+  testWidgets('Vigilancia: interruptor, "Revisar ahora" trae solo lo nuevo', (tester) async {
+    await boot(tester);
+    google.add(3);
+    google.state = GoogleConnState.loggedIn;
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'W'));
+      await controller.connectGoogle();
+      await controller.setDeleteMode(DeleteMode.keep);
+    });
+    await tester.pump();
+    expect(find.byKey(const Key('switchWatch')), findsOneWidget);
+    expect(controller.autoWatch, isTrue);
+    // Primero la migración completa
+    await tester.tap(find.byKey(const Key('btnStart')));
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
+    // Llegan 2 fotos nuevas y se pulsa "Revisar ahora"
+    google.add(2);
+    await tester.ensureVisible(find.byKey(const Key('btnCheckNow')));
+    await tester.tap(find.byKey(const Key('btnCheckNow')));
+    await waitUntil(tester, () => !controller.isMigrating && controller.lastWatch != null && Directory(p.join(tmp.path, 'W', '2022', '08-Agosto')).listSync().length == 5);
+    expect(Directory(p.join(tmp.path, 'W', '2022', '08-Agosto')).listSync().length, 5);
+    expect(google.recentCalls, greaterThanOrEqualTo(1));
+    expect(find.textContaining('Última revisión'), findsOneWidget);
+    // Apagar la vigilancia
+    await tester.tap(find.byKey(const Key('switchWatch')));
+    await settle(tester);
+    expect(controller.autoWatch, isFalse);
+    expect(settings.data['autoWatch'], 'false');
+    expect(find.textContaining('Desactivado'), findsOneWidget);
+    await shutdown(tester);
+  });
+
+  testWidgets('Ajustes: iniciar con Windows', (tester) async {
+    await boot(tester);
+    await tester.tap(find.byKey(const Key('btnSettings')));
+    await pumpFor(tester);
+    await tester.ensureVisible(find.byKey(const Key('switchAutoStart')));
+    await tester.tap(find.byKey(const Key('switchAutoStart')));
+    await settle(tester);
+    expect(fakeAutoStart, isTrue);
+    expect(controller.autoStart, isTrue);
+    await tester.tap(find.byKey(const Key('switchAutoStart')));
+    await settle(tester);
+    expect(fakeAutoStart, isFalse);
+    await tester.tap(find.byKey(const Key('btnCloseSettings')));
+    await pumpFor(tester);
+    await shutdown(tester);
+  });
+
+  testWidgets('El celular puede ver la biblioteca de la laptop', (tester) async {
+    await boot(tester);
+    google.add(3);
+    google.state = GoogleConnState.loggedIn;
+    late Map<String, Object?> lib;
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'L'));
+      await controller.connectGoogle();
+      await controller.setDeleteMode(DeleteMode.keep);
+    });
+    await tester.tap(find.byKey(const Key('btnStart')));
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
+    await tester.runAsync(() async {
+      final info = PairingInfo.tryDecode(controller.qrPayload)!;
+      final client = SyncClient(PairingInfo(pcName: 'x', hosts: ['127.0.0.1'], port: info.port, token: info.token));
+      lib = await client.library();
+      client.close();
+    });
+    expect(lib['total'], 3);
     await shutdown(tester);
   });
 }

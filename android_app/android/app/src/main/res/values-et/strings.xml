@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Galería Infinite</string>
+    <string name="app_name">Inf Gallery</string>
     <string name="app_widget_label">Fotoraam</string>
     <string name="wallpaper">Taustapilt</string>
     <string name="map_shortcut_short_label">Kaart</string>

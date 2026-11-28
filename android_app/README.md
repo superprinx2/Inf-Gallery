@@ -1,8 +1,8 @@
-# Galería Infinite — app Android
+# Inf Gallery — app Android
 
 Fork de [Aves](https://github.com/deckerst/aves) (BSD-3-Clause, © 2020 Thibault Deckers) con:
 
-- Marca e íconos de Galería Infinite.
+- Marca e íconos de Inf Gallery.
 - Pantalla **Sincronizar con PC** (`lib/sync/`): escáner QR, código manual, estado de la laptop,
   control remoto de la migración de Google Fotos y envío verificado de fotos del celular.
 - Servicio en primer plano `SyncForegroundService.kt` (sigue funcionando con el celular bloqueado).

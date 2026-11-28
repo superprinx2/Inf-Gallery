@@ -1,14 +1,14 @@
-# Galería Infinite
+# Inf Gallery
 
 ## Términos de uso
 
-**Galería Infinite** es una galería de fotos y videos de código abierto, basada en [Aves](https://github.com/deckerst/aves) (licencia BSD-3), que además permite **pasar tus fotos de Google Fotos y de tu celular a tu computadora** mediante sincronización por Wi-Fi.
+**Inf Gallery** es una galería de fotos y videos de código abierto, basada en [Aves](https://github.com/deckerst/aves) (licencia BSD-3), que además permite **pasar tus fotos de Google Fotos y de tu celular a tu computadora** mediante sincronización por Wi-Fi.
 
 La app está pensada para usos legales y autorizados: úsala solo con tus propias fotos y tu propia cuenta.
 
 ## Aviso
 
-La app se ofrece "tal cual", sin garantías. Galería Infinite solo borra una foto (del celular o de Google Fotos) **después** de comprobar que la copia en tu computadora está completa e idéntica, pero te recomendamos revisar la carpeta de destino y conservar una copia de seguridad de lo importante.
+La app se ofrece "tal cual", sin garantías. Inf Gallery solo borra una foto (del celular o de Google Fotos) **después** de comprobar que la copia en tu computadora está completa e idéntica, pero te recomendamos revisar la carpeta de destino y conservar una copia de seguridad de lo importante.
 
 La automatización de Google Fotos usa la web de Google Fotos en tu propia sesión; Google puede cambiarla en cualquier momento.
 
@@ -25,4 +25,4 @@ Opcionalmente, con tu permiso, la app consulta la lista de apps instaladas para 
 
 ## Contacto
 
-Proyecto: https://github.com/superprinx2/Galeria-Infinite
+Proyecto: https://github.com/superprinx2/Inf-Gallery

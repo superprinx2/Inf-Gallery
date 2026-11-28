@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Galería Infinite</string>
+    <string name="app_name">Inf Gallery</string>
     <string name="app_widget_label">Porta-retratos</string>
     <string name="wallpaper">Papel de parede</string>
     <string name="search_shortcut_short_label">Procurar</string>

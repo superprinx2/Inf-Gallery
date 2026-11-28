@@ -1,5 +1,5 @@
 {
-    "welcomeMessage": "Tere tulemast kasutama Galería Infinitet",
+    "welcomeMessage": "Tere tulemast kasutama Inf Galleryt",
     "welcomeOptional": "Pole kohustuslik",
     "itemCount": "{count, plural, =1{{count} objekt} other{{count} objekti}}",
     "@itemCount": {
@@ -122,7 +122,7 @@
     "settingsConfirmationVaultDataLoss": "Näita turvaruumi andmekao hoiatust",
     "statsTopPlacesSectionTitle": "Populaarsemad kohad",
     "statsTopCountriesSectionTitle": "Populaarsemad riigid",
-    "appName": "Galería Infinite",
+    "appName": "Inf Gallery",
     "welcomeTermsToggle": "Nõustun kasutustingimustega",
     "columnCount": "{count, plural, =1{{count} veerg} other{{count} veergu}}",
     "@columnCount": {

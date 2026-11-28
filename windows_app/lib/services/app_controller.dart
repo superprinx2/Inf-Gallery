@@ -19,13 +19,12 @@ class MemorySettings implements SettingsStore {
   @override
   String? getString(String key) => data[key];
   @override
-  Future<void> setString(String key, String? value) async =>
-      value == null ? data.remove(key) : data[key] = value;
+  Future<void> setString(String key, String? value) async => value == null ? data.remove(key) : data[key] = value;
 }
 
 /// Lo que la app necesita de Google Fotos (permite una versión falsa en pruebas).
-abstract class GoogleConnector implements CloudSource {
-  Future<void> openBrowser();
+abstract class GoogleConnector implements CloudSource, RecentCloudSource {
+  Future<void> openBrowser({bool minimized = false});
   Future<(GoogleConnState, String?)> checkState();
   Future<void> startLearning();
   Future<void> stopLearning();
@@ -35,8 +34,7 @@ abstract class GoogleConnector implements CloudSource {
   Future<void> dispose();
 }
 
-class GooglePhotosConnector extends GooglePhotosSource
-    implements GoogleConnector {
+class GooglePhotosConnector extends GooglePhotosSource implements GoogleConnector {
   GooglePhotosConnector({super.learnedPurge});
 }
 
@@ -47,11 +45,20 @@ class AppController extends ChangeNotifier implements SyncHost {
   final bool enableDiscovery;
   final int preferredPort;
 
-  AppController(
-      {required this.settings,
-      required this.google,
-      this.enableDiscovery = true,
-      this.preferredPort = kDefaultSyncPort});
+  AppController({
+    required this.settings,
+    required this.google,
+    this.enableDiscovery = true,
+    this.preferredPort = kDefaultSyncPort,
+    this.watchInterval = const Duration(minutes: 10),
+    this.autoStartReader,
+    this.autoStartWriter,
+  });
+
+  /// Cada cuánto se revisa Google Fotos en busca de fotos nuevas.
+  final Duration watchInterval;
+  final Future<bool> Function()? autoStartReader;
+  final Future<bool> Function(bool enabled)? autoStartWriter;
 
   // ----- ajustes
   String? destinationRoot;
@@ -79,6 +86,18 @@ class AppController extends ChangeNotifier implements SyncHost {
   StreamSubscription<EngineProgress>? _engineSub;
   EngineProgress progress = const EngineProgress();
 
+  // ----- vigilancia de fotos nuevas
+  bool autoWatch = true;
+  DateTime? lastWatch;
+  bool _watchRunning = false;
+
+  // ----- inicio con Windows
+  bool autoStart = false;
+
+  // ----- biblioteca para el celular
+  LibraryIndex? _library;
+  ThumbnailService? _thumbnails;
+
   // ----- recibido del celular
   int localReceived = 0;
   int localBytes = 0;
@@ -94,23 +113,15 @@ class AppController extends ChangeNotifier implements SyncHost {
   @override
   String get pcName => SystemInfo.pcName();
 
-  bool get isPhoneConnected =>
-      pairedDevice != null &&
-      lastSeen != null &&
-      DateTime.now().difference(lastSeen!) < const Duration(seconds: 20);
+  bool get isPhoneConnected => pairedDevice != null && lastSeen != null && DateTime.now().difference(lastSeen!) < const Duration(seconds: 20);
 
   bool get hasDestination => destinationRoot != null;
 
   bool get isMigrating => _engine?.isRunning ?? false;
 
-  String? get qrPayload => port == null || ips.isEmpty
-      ? null
-      : PairingInfo(pcName: pcName, hosts: ips, port: port!, token: _token)
-          .encode();
+  String? get qrPayload => port == null || ips.isEmpty ? null : PairingInfo(pcName: pcName, hosts: ips, port: port!, token: _token).encode();
 
-  String? get manualCode => port == null || ips.isEmpty
-      ? null
-      : PairingInfo(pcName: pcName, hosts: ips, port: port!, token: _token).encodeManual();
+  String? get manualCode => port == null || ips.isEmpty ? null : PairingInfo(pcName: pcName, hosts: ips, port: port!, token: _token).encodeManual();
 
   LearnedAction? get learnedPurge => google.learnedPurge;
 
@@ -118,6 +129,12 @@ class AppController extends ChangeNotifier implements SyncHost {
     _token = settings.getString('token') ?? PairingInfo.generateToken();
     await settings.setString('token', _token);
     folderLayout = FolderLayoutX.parse(settings.getString('layout'));
+    autoWatch = settings.getString('autoWatch') != 'false';
+    if (autoStartReader != null) {
+      try {
+        autoStart = await autoStartReader!();
+      } catch (_) {}
+    }
     deleteMode = DeleteModeX.parse(settings.getString('deleteMode'));
     final savedDevice = settings.getString('device');
     if (savedDevice != null) {
@@ -144,12 +161,9 @@ class AppController extends ChangeNotifier implements SyncHost {
     try {
       ips = await SystemInfo.localIPv4();
       final server = SyncServer(this);
-      port =
-          await server.start(port: preferredPort, discovery: enableDiscovery);
+      port = await server.start(port: preferredPort, discovery: enableDiscovery);
       _server = server;
-      serverError = ips.isEmpty
-          ? 'No hay conexión de red. Conecta la laptop al Wi-Fi.'
-          : null;
+      serverError = ips.isEmpty ? 'No hay conexión de red. Conecta la laptop al Wi-Fi.' : null;
     } catch (e) {
       serverError = 'No se pudo iniciar la sincronización: $e';
     }
@@ -159,9 +173,7 @@ class AppController extends ChangeNotifier implements SyncHost {
     final now = await SystemInfo.localIPv4();
     if (now.join(',') != ips.join(',')) {
       ips = now;
-      serverError = ips.isEmpty
-          ? 'No hay conexión de red. Conecta la laptop al Wi-Fi.'
-          : null;
+      serverError = ips.isEmpty ? 'No hay conexión de red. Conecta la laptop al Wi-Fi.' : null;
       _notify();
     }
   }
@@ -177,14 +189,64 @@ class AppController extends ChangeNotifier implements SyncHost {
         if (state != googleState || account != googleAccount) {
           googleState = state;
           googleAccount = account;
-          if (state == GoogleConnState.loggedIn) googleError = null;
+          if (state == GoogleConnState.loggedIn) {
+            googleError = null;
+            await settings.setString('googleEverLoggedIn', '1');
+          }
         }
+        await _maybeWatch();
       }
       _notify();
     } catch (_) {
     } finally {
       _ticking = false;
     }
+  }
+
+  /// Revisa Google Fotos cada [watchInterval] y trae automáticamente lo nuevo.
+  Future<void> _maybeWatch() async {
+    if (!autoWatch || isMigrating || _watchRunning || destinationRoot == null) return;
+    if (lastWatch != null && DateTime.now().difference(lastWatch!) < watchInterval) return;
+    if (deleteMode == DeleteMode.permanent && google.learnedPurge == null) return;
+    if (googleState == GoogleConnState.disconnected && settings.getString('googleEverLoggedIn') == '1') {
+      // Chrome se cerró: se vuelve a abrir minimizado (la sesión sigue guardada).
+      try {
+        await google.openBrowser(minimized: true);
+      } catch (_) {}
+      lastWatch = DateTime.now();
+      return;
+    }
+    if (googleState != GoogleConnState.loggedIn) return;
+    lastWatch = DateTime.now();
+    await checkForNewPhotos();
+  }
+
+  /// Busca fotos nuevas en Google Fotos ahora mismo y las trae.
+  Future<void> checkForNewPhotos() async {
+    if (isMigrating || _watchRunning || destinationRoot == null) return;
+    _watchRunning = true;
+    lastWatch = DateTime.now();
+    try {
+      _ensureEngine();
+      _notify();
+      await _engine!.start(recentOnly: true);
+      _library?.invalidate();
+    } finally {
+      _watchRunning = false;
+      _notify();
+    }
+  }
+
+  Future<void> setAutoWatch(bool v) async {
+    autoWatch = v;
+    await settings.setString('autoWatch', v ? 'true' : 'false');
+    _notify();
+  }
+
+  Future<void> setAutoStart(bool v) async {
+    final ok = autoStartWriter == null ? false : await autoStartWriter!(v);
+    if (ok) autoStart = v;
+    _notify();
   }
 
   void _notify() {
@@ -197,9 +259,9 @@ class AppController extends ChangeNotifier implements SyncHost {
     await _ledger?.close();
     destinationRoot = path;
     _ledger = await Ledger.open(path);
-    progress = EngineProgress(
-        migrated: _ledger!.count(ItemStatus.deleted),
-        bytes: _ledger!.totalBytesSaved);
+    _library = LibraryIndex(path);
+    _thumbnails = ThumbnailService(path);
+    progress = EngineProgress(migrated: _ledger!.migratedCount, bytes: _ledger!.totalBytesSaved);
   }
 
   Future<String?> chooseDestination(String path) async {
@@ -207,8 +269,7 @@ class AppController extends ChangeNotifier implements SyncHost {
     final dir = Directory(path);
     try {
       await dir.create(recursive: true);
-      final probe =
-          File('${dir.path}${Platform.pathSeparator}.gi_prueba_escritura');
+      final probe = File('${dir.path}${Platform.pathSeparator}.gi_prueba_escritura');
       await probe.writeAsString('ok');
       await probe.delete();
     } catch (e) {
@@ -254,9 +315,7 @@ class AppController extends ChangeNotifier implements SyncHost {
     try {
       await google.openBrowser();
       final (state, account) = await google.checkState();
-      googleState = state == GoogleConnState.disconnected
-          ? GoogleConnState.browserOpen
-          : state;
+      googleState = state == GoogleConnState.disconnected ? GoogleConnState.browserOpen : state;
       googleAccount = account;
     } catch (e) {
       googleError = '$e';
@@ -284,10 +343,8 @@ class AppController extends ChangeNotifier implements SyncHost {
 
   Future<void> forgetLearned() async {
     await settings.setString('learnedPurge', null);
-    if (google is GooglePhotosSource)
-      (google as GooglePhotosSource).learnedPurge = null;
-    if (deleteMode == DeleteMode.permanent)
-      await setDeleteMode(DeleteMode.trash);
+    if (google is GooglePhotosSource) (google as GooglePhotosSource).learnedPurge = null;
+    if (deleteMode == DeleteMode.permanent) await setDeleteMode(DeleteMode.trash);
     _notify();
   }
 
@@ -303,10 +360,8 @@ class AppController extends ChangeNotifier implements SyncHost {
 
   /// Devuelve un mensaje si no se puede iniciar.
   String? startProblem() {
-    if (destinationRoot == null)
-      return 'Primero elige la carpeta donde se guardarán tus fotos.';
-    if (googleState != GoogleConnState.loggedIn)
-      return 'Primero conecta Google Fotos e inicia sesión.';
+    if (destinationRoot == null) return 'Primero elige la carpeta donde se guardarán tus fotos.';
+    if (googleState != GoogleConnState.loggedIn) return 'Primero conecta Google Fotos e inicia sesión.';
     if (deleteMode == DeleteMode.permanent && google.learnedPurge == null) {
       return 'Para el borrado permanente, primero enséñale al programa cómo se hace (botón "Aprender").';
     }
@@ -316,16 +371,20 @@ class AppController extends ChangeNotifier implements SyncHost {
   Future<String?> startMigration() async {
     final problem = startProblem();
     if (problem != null) {
-      progress = EngineProgress(
-          state: EngineState.error,
-          migrated: progress.migrated,
-          bytes: progress.bytes,
-          message: problem,
-          log: progress.log);
+      progress = EngineProgress(state: EngineState.error, migrated: progress.migrated, bytes: progress.bytes, message: problem, log: progress.log);
       _notify();
       return problem;
     }
     if (isMigrating) return null;
+    _ensureEngine();
+    unawaited(_engine!.start().whenComplete(() {
+      _library?.invalidate();
+    }));
+    _notify();
+    return null;
+  }
+
+  void _ensureEngine() {
     _engine ??= MigrationEngine(
       source: google,
       ledger: _ledger!,
@@ -336,13 +395,9 @@ class AppController extends ChangeNotifier implements SyncHost {
     _engine!.deleteMode = deleteMode;
     _engineSub ??= _engine!.progress.listen((p) {
       progress = p;
-      if (p.state == EngineState.needsLogin)
-        googleState = GoogleConnState.browserOpen;
+      if (p.state == EngineState.needsLogin) googleState = GoogleConnState.browserOpen;
       _notify();
     });
-    unawaited(_engine!.start());
-    _notify();
-    return null;
   }
 
   Future<void> pauseMigration() async {
@@ -353,11 +408,16 @@ class AppController extends ChangeNotifier implements SyncHost {
   // ------------------------------------------------------------ SyncHost
 
   @override
-  DestinationLayout get destination => DestinationLayout(
-      destinationRoot ?? Directory.systemTemp.path, folderLayout);
+  DestinationLayout get destination => DestinationLayout(destinationRoot ?? Directory.systemTemp.path, folderLayout);
 
   @override
   Ledger? get ledger => _ledger;
+
+  @override
+  LibraryIndex? get library => _library;
+
+  @override
+  ThumbnailService? get thumbnails => _thumbnails;
 
   @override
   void onDevicePaired(DeviceInfo device) {
@@ -394,11 +454,9 @@ class AppController extends ChangeNotifier implements SyncHost {
         'canStart': startProblem() == null,
         'startProblem': startProblem(),
         'progress': progress.toJson(),
-        'local': {
-          'received': localReceived,
-          'bytes': localBytes,
-          'last': lastLocalName
-        },
+        'autoWatch': autoWatch,
+        'lastWatch': lastWatch?.millisecondsSinceEpoch,
+        'local': {'received': localReceived, 'bytes': localBytes, 'last': lastLocalName},
       };
 
   @override

@@ -6,7 +6,7 @@ class const AvesLogo({
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    // Galería Infinite: logo propio (ícono redondeado con infinito).
+    // Inf Gallery: logo propio (ícono redondeado con infinito).
     return ClipRRect(
       borderRadius: BorderRadius.circular(size * .22),
       child: Image.asset(

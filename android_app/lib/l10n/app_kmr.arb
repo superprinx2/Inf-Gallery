@@ -1,10 +1,10 @@
 {
     "@@locale": "kmr",
-    "appName": "Galería Infinite",
+    "appName": "Inf Gallery",
     "settingsLanguageSectionTitle": "Ziman û awa",
     "settingsLanguageTile": "Ziman",
     "settingsLanguagePageTitle": "Ziman",
-    "welcomeMessage": "Tu bi xêr hatî Galería Infinite",
+    "welcomeMessage": "Tu bi xêr hatî Inf Gallery",
     "welcomeOptional": "Vebijêrkî",
     "welcomeTermsToggle": "Ez merc û rewşan dipejirînim",
     "itemCount": "{count, plural, =1{{count} hêman} other{{count} hêman}}",

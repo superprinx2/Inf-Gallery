@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 
 import 'destination_layout.dart';
 import 'ledger.dart';
+import 'library.dart';
 import 'media_verifier.dart';
 import 'pairing.dart';
 
@@ -50,6 +51,10 @@ abstract class SyncHost {
   DestinationLayout get destination;
   Ledger? get ledger;
   void onLocalFileReceived(String name, int size);
+
+  /// Biblioteca de la laptop para verla desde el celular (null si no hay carpeta).
+  LibraryIndex? get library;
+  ThumbnailService? get thumbnails;
 }
 
 /// Servidor HTTP en la red local (Wi-Fi) que corre en la laptop.
@@ -103,6 +108,9 @@ class SyncServer {
     _server = null;
   }
 
+  /// Clave de solo lectura (para que un reproductor de video externo abra un archivo).
+  static String viewKey(String token) => sha256.convert(utf8.encode('gi-view:$token')).toString().substring(0, 32);
+
   static String tokenTag(String token) => sha256.convert(utf8.encode('gi-discovery:$token')).toString().substring(0, 16);
 
   Future<void> _json(HttpResponse res, int code, Object body) async {
@@ -139,6 +147,9 @@ class SyncServer {
         return await _json(res, 200, {'app': PairingInfo.appId, 'name': host.pcName, 'v': PairingInfo.protocolVersion});
       }
       if (!path.startsWith('/api/')) return await _json(res, 404, {'error': 'No encontrado'});
+      if (path == '/api/file' && req.method == 'GET' && req.uri.queryParameters['k'] == viewKey(host.token)) {
+        return await _serveFile(req);
+      }
       if (!_authorized(req)) {
         await req.drain<void>().catchError((_) {});
         return await _json(res, 401, {'error': 'Código QR inválido o expirado. Vuelve a escanear.'});
@@ -165,6 +176,12 @@ class SyncServer {
           final sha = req.uri.queryParameters['sha256'] ?? '';
           final rec = host.ledger?.findBySha(sha.toLowerCase());
           return await _json(res, 200, {'exists': rec != null, 'path': rec?.path});
+        case 'GET /api/library':
+          return await _library(req);
+        case 'GET /api/thumb':
+          return await _thumb(req);
+        case 'GET /api/file':
+          return await _serveFile(req);
         case 'PUT /api/upload':
           return await _upload(req);
         default:
@@ -176,6 +193,79 @@ class SyncServer {
         await _json(res, 500, {'error': '$e'});
       } catch (_) {}
     }
+  }
+
+  Future<void> _library(HttpRequest req) async {
+    final lib = host.library;
+    if (lib == null) return _json(req.response, 409, {'error': 'La laptop aún no tiene carpeta de fotos'});
+    final q = req.uri.queryParameters;
+    final offset = (int.tryParse(q['offset'] ?? '') ?? 0).clamp(0, 1 << 30);
+    final limit = (int.tryParse(q['limit'] ?? '') ?? 500).clamp(1, 2000);
+    final all = await lib.items();
+    final page = all.skip(offset).take(limit).map((e) => e.toJson()).toList();
+    return _json(req.response, 200, {'total': all.length, 'offset': offset, 'items': page, 'viewKey': viewKey(host.token)});
+  }
+
+  Future<void> _thumb(HttpRequest req) async {
+    final res = req.response;
+    final file = host.library?.resolve(req.uri.queryParameters['id'] ?? '');
+    if (file == null) return _json(res, 404, {'error': 'No existe'});
+    final thumb = await host.thumbnails?.thumbnailFor(file);
+    if (thumb == null) return _json(res, 404, {'error': 'Sin miniatura para este formato'});
+    res.headers.contentType = ContentType('image', 'jpeg');
+    res.headers.set(HttpHeaders.cacheControlHeader, 'private, max-age=31536000, immutable');
+    res.contentLength = await thumb.length();
+    await res.addStream(thumb.openRead());
+    await res.close();
+  }
+
+  static const _mime = {
+    'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'gif': 'image/gif', 'webp': 'image/webp',
+    'heic': 'image/heic', 'heif': 'image/heif', 'avif': 'image/avif', 'bmp': 'image/bmp', 'tif': 'image/tiff', 'tiff': 'image/tiff',
+    'dng': 'image/x-adobe-dng', 'mp4': 'video/mp4', 'm4v': 'video/mp4', 'mov': 'video/quicktime', '3gp': 'video/3gpp',
+    'mkv': 'video/x-matroska', 'webm': 'video/webm', 'avi': 'video/x-msvideo', 'mts': 'video/mp2t', 'm2ts': 'video/mp2t',
+    'wmv': 'video/x-ms-wmv', 'mpg': 'video/mpeg', 'mpeg': 'video/mpeg',
+  };
+
+  /// Envía el archivo original; admite "Range" para que los videos se puedan adelantar.
+  Future<void> _serveFile(HttpRequest req) async {
+    final res = req.response;
+    final file = host.library?.resolve(req.uri.queryParameters['id'] ?? '');
+    if (file == null) return _json(res, 404, {'error': 'No existe'});
+    final length = await file.length();
+    final ext = MediaVerifier.extensionOf(file.path);
+    final parts = (_mime[ext] ?? 'application/octet-stream').split('/');
+    res.headers.contentType = ContentType(parts[0], parts[1]);
+    res.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+    res.headers.set(HttpHeaders.cacheControlHeader, 'private, max-age=31536000');
+    var start = 0, end = length - 1;
+    final range = req.headers.value(HttpHeaders.rangeHeader);
+    if (range != null) {
+      final m = RegExp(r'^bytes=(\d*)-(\d*)$').firstMatch(range.trim());
+      if (m == null) {
+        res.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        res.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$length');
+        return res.close();
+      }
+      final a = m.group(1)!, b = m.group(2)!;
+      if (a.isEmpty && b.isNotEmpty) {
+        start = (length - int.parse(b)).clamp(0, length);
+      } else {
+        start = int.tryParse(a) ?? 0;
+        if (b.isNotEmpty) end = int.parse(b).clamp(0, length - 1);
+      }
+      if (start > end || start >= length) {
+        res.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        res.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$length');
+        return res.close();
+      }
+      res.statusCode = HttpStatus.partialContent;
+      res.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/$length');
+    }
+    res.contentLength = end - start + 1;
+    if (req.method == 'HEAD') return res.close();
+    await res.addStream(file.openRead(start, end + 1));
+    await res.close();
   }
 
   Future<void> _upload(HttpRequest req) async {
@@ -240,6 +330,7 @@ class SyncServer {
         sha256: expectedSha,
         size: size,
       ));
+      host.library?.invalidate();
       host.onLocalFileReceived(rawName, size);
       return await _json(res, 200, {'ok': true, 'path': target.path, 'sha256': expectedSha});
     } catch (e) {
@@ -348,6 +439,18 @@ class SyncClient {
   Future<Map<String, Object?>> status() => _call('GET', '/api/status');
   Future<void> startCloud() => _call('POST', '/api/cloud/start');
   Future<void> pauseCloud() => _call('POST', '/api/cloud/pause');
+
+  /// Lista las fotos guardadas en la laptop (más recientes primero).
+  Future<Map<String, Object?>> library({int offset = 0, int limit = 500}) =>
+      _call('GET', '/api/library', query: {'offset': '$offset', 'limit': '$limit'}, overrideTimeout: const Duration(seconds: 30));
+
+  /// URL base actual (para miniaturas/archivos) y cabeceras de autorización.
+  Future<Uri> fileUri(String path, Map<String, String> query) async {
+    final host = await _resolveHost();
+    return _uri(host, path, query);
+  }
+
+  Map<String, String> get authHeaders => {HttpHeaders.authorizationHeader: 'Bearer ${pairing.token}'};
 
   Future<bool> has(String sha256) async {
     final r = await _call('GET', '/api/has', query: {'sha256': sha256});

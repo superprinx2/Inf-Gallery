@@ -17,7 +17,7 @@ import kotlin.concurrent.thread
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
-/** Canal Dart <-> Android para el servicio de sincronización de Galería Infinite. */
+/** Canal Dart <-> Android para el servicio de sincronización de Inf Gallery. */
 class SyncServiceHandler(private val context: Context) : MethodChannel.MethodCallHandler {
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         try {
@@ -74,6 +74,27 @@ class SyncServiceHandler(private val context: Context) : MethodChannel.MethodCal
                             emptyList()
                         }
                         android.os.Handler(android.os.Looper.getMainLooper()).post { result.success(deleted) }
+                    }
+                }
+                "contentUriFor" -> {
+                    val path = call.argument<String>("path")
+                    result.success(path?.let { androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.file_provider", java.io.File(it)).toString() })
+                }
+                "installApk" -> {
+                    val path = call.argument<String>("path") ?: return result.error("no-path", null, null)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                            .setData(Uri.parse("package:${context.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                        result.success("needs_permission")
+                    } else {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.file_provider", java.io.File(path))
+                        val intent = Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(uri, "application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                        result.success("started")
                     }
                 }
                 "deviceName" -> {

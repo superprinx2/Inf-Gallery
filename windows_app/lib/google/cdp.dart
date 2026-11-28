@@ -25,8 +25,7 @@ class CdpConnection {
           final c = _pending.remove(id);
           if (c == null) return;
           if (msg['error'] != null) {
-            c.completeError(
-                CdpException('${(msg['error'] as Map)['message']}'));
+            c.completeError(CdpException('${(msg['error'] as Map)['message']}'));
           } else {
             c.complete(((msg['result'] as Map?) ?? {}).cast<String, Object?>());
           }
@@ -41,8 +40,7 @@ class CdpConnection {
   }
 
   static Future<CdpConnection> connect(String wsUrl) async {
-    final ws =
-        await WebSocket.connect(wsUrl).timeout(const Duration(seconds: 10));
+    final ws = await WebSocket.connect(wsUrl).timeout(const Duration(seconds: 10));
     ws.pingInterval = const Duration(seconds: 20);
     return CdpConnection._(ws);
   }
@@ -54,23 +52,18 @@ class CdpConnection {
     if (_closed) return;
     _closed = true;
     for (final c in _pending.values) {
-      if (!c.isCompleted)
-        c.completeError(const CdpException('Se cerró la ventana de Chrome'));
+      if (!c.isCompleted) c.completeError(const CdpException('Se cerró la ventana de Chrome'));
     }
     _pending.clear();
     _events.close();
   }
 
-  Future<Map<String, Object?>> send(String method,
-      [Map<String, Object?>? params,
-      Duration timeout = const Duration(seconds: 60)]) {
-    if (_closed)
-      return Future.error(const CdpException('Se cerró la ventana de Chrome'));
+  Future<Map<String, Object?>> send(String method, [Map<String, Object?>? params, Duration timeout = const Duration(seconds: 60)]) {
+    if (_closed) return Future.error(const CdpException('Se cerró la ventana de Chrome'));
     final id = _nextId++;
     final c = Completer<Map<String, Object?>>();
     _pending[id] = c;
-    _ws.add(jsonEncode(
-        {'id': id, 'method': method, if (params != null) 'params': params}));
+    _ws.add(jsonEncode({'id': id, 'method': method, if (params != null) 'params': params}));
     return c.future.timeout(timeout, onTimeout: () {
       _pending.remove(id);
       throw CdpException('Chrome no respondió a $method');
@@ -78,8 +71,7 @@ class CdpConnection {
   }
 
   /// Ejecuta JavaScript en la página y devuelve el valor (JSON serializable).
-  Future<Object?> evaluate(String expression,
-      {Duration timeout = const Duration(seconds: 90)}) async {
+  Future<Object?> evaluate(String expression, {Duration timeout = const Duration(seconds: 90)}) async {
     final r = await send(
         'Runtime.evaluate',
         {
@@ -122,15 +114,12 @@ class CdpTarget {
 
 class CdpBrowser {
   final int port;
-  final HttpClient _http = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 3);
+  final HttpClient _http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
 
   CdpBrowser(this.port);
 
   Future<Object?> _getJson(String path, {String method = 'GET'}) async {
-    final req = await _http
-        .openUrl(method, Uri.parse('http://127.0.0.1:$port$path'))
-        .timeout(const Duration(seconds: 4));
+    final req = await _http.openUrl(method, Uri.parse('http://127.0.0.1:$port$path')).timeout(const Duration(seconds: 4));
     final res = await req.close().timeout(const Duration(seconds: 4));
     final body = await utf8.decoder.bind(res).join();
     return jsonDecode(body);
@@ -157,19 +146,13 @@ class CdpBrowser {
   Future<List<CdpTarget>> targets() async {
     final j = await _getJson('/json/list');
     if (j is! List) return [];
-    return j
-        .whereType<Map>()
-        .map((t) => CdpTarget('${t['id']}', '${t['type']}', '${t['url']}',
-            '${t['title']}', t['webSocketDebuggerUrl'] as String?))
-        .toList();
+    return j.whereType<Map>().map((t) => CdpTarget('${t['id']}', '${t['type']}', '${t['url']}', '${t['title']}', t['webSocketDebuggerUrl'] as String?)).toList();
   }
 
   Future<CdpTarget> newTab(String url) async {
-    final j =
-        await _getJson('/json/new?${Uri.encodeComponent(url)}', method: 'PUT');
+    final j = await _getJson('/json/new?${Uri.encodeComponent(url)}', method: 'PUT');
     final t = j as Map;
-    return CdpTarget('${t['id']}', '${t['type']}', '${t['url']}',
-        '${t['title']}', t['webSocketDebuggerUrl'] as String?);
+    return CdpTarget('${t['id']}', '${t['type']}', '${t['url']}', '${t['title']}', t['webSocketDebuggerUrl'] as String?);
   }
 
   void close() => _http.close(force: true);

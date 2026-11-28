@@ -1,6 +1,6 @@
 {
-    "appName": "Galería Infinite",
-    "welcomeMessage": "Galería Infinite'e Hoş Geldiniz",
+    "appName": "Inf Gallery",
+    "welcomeMessage": "Inf Gallery'e Hoş Geldiniz",
     "welcomeOptional": "İsteğe bağlı",
     "welcomeTermsToggle": "Hüküm ve koşulları kabul ediyorum",
     "itemCount": "{count, plural, other{{count} öge}}",

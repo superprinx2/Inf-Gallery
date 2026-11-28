@@ -14,6 +14,7 @@ import 'package:aves/theme/icons.dart';
 import 'package:aves/theme/styles.dart';
 import 'package:aves/utils/android_file_utils.dart';
 import 'package:aves/utils/file_utils.dart';
+import 'package:aves/sync/pc_photos_page.dart';
 import 'package:aves/sync/sync_page.dart';
 import 'package:aves/widgets/about/about_page.dart';
 import 'package:aves/widgets/collection/collection_page.dart';
@@ -120,6 +121,15 @@ class _AppDrawerState extends State<AppDrawer> with WidgetsBindingObserver {
     final drawerItems = <Widget>[
       _buildHeader(context),
       _buildSyncLink(context),
+      ListTile(
+        key: const Key('drawer-gi-pc-photos'),
+        leading: const Icon(Icons.photo_library_outlined),
+        title: const Text('Fotos en mi PC'),
+        onTap: () {
+          Navigator.maybeOf(context)?.pop();
+          Navigator.maybeOf(context)?.push(MaterialPageRoute(settings: const RouteSettings(name: GiPcPhotosPage.routeName), builder: (_) => const GiPcPhotosPage()));
+        },
+      ),
       _buildHomeLink(),
       ..._buildTypeLinks(),
       _buildAlbumLinks(context),
@@ -164,7 +174,7 @@ class _AppDrawerState extends State<AppDrawer> with WidgetsBindingObserver {
     );
   }
 
-  /// Galería Infinite: acceso destacado a la sincronización con la PC.
+  /// Inf Gallery: acceso destacado a la sincronización con la PC.
   Widget _buildSyncLink(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),

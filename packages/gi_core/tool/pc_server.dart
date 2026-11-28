@@ -13,6 +13,10 @@ class ConsoleHost implements SyncHost {
   late DestinationLayout destination;
   @override
   Ledger? ledger;
+  @override
+  LibraryIndex? library;
+  @override
+  ThumbnailService? thumbnails;
   DeviceInfo? device;
   int received = 0;
 
@@ -56,6 +60,8 @@ Future<void> main(List<String> args) async {
   final host = ConsoleHost(args.length > 1 ? args[1] : PairingInfo.generateToken());
   host.destination = DestinationLayout(dest, FolderLayout.yearMonth);
   host.ledger = await Ledger.open(dest);
+  host.library = LibraryIndex(dest);
+  host.thumbnails = ThumbnailService(dest);
   final server = SyncServer(host);
   final port = await server.start();
   final ips = <String>['10.0.2.2'];

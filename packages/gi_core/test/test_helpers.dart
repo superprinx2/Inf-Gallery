@@ -25,7 +25,7 @@ Uint8List fakeMp4([int size = 4096, int seed = 2]) {
 }
 
 /// Nube falsa en memoria para probar el motor sin internet.
-class FakeCloud implements CloudSource {
+class FakeCloud implements CloudSource, RecentCloudSource {
   final Map<String, Uint8List> files = {};
   final Map<String, String> names = {};
   final Map<String, DateTime> dates = {};
@@ -80,6 +80,20 @@ class FakeCloud implements CloudSource {
     }
     final more = order.skip(pos).any((id) => !trashed.contains(id));
     return CloudPage(items, more ? '$pos' : null);
+  }
+
+  int recentCalls = 0;
+
+  /// Lo más reciente primero (como "ordenar por fecha de subida").
+  @override
+  Future<CloudPage> listRecent(String? cursor) async {
+    recentCalls++;
+    callLog.add('recent:$cursor');
+    final vis = order.reversed.where((id) => !trashed.contains(id)).toList();
+    final start = cursor == null ? 0 : int.parse(cursor);
+    final end = min(start + pageSize, vis.length);
+    final items = vis.sublist(min(start, vis.length), end).map((id) => CloudItem(id: id, deleteKey: 'dk_$id', isOwned: !notOwned.contains(id))).toList();
+    return CloudPage(items, end < vis.length ? '$end' : null);
   }
 
   @override

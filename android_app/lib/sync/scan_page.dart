@@ -65,7 +65,7 @@ class _GiScanPageState extends State<GiScanPage> {
                 padding: const EdgeInsets.all(24),
                 child: Text(
                   error.errorCode == MobileScannerErrorCode.permissionDenied
-                      ? 'Necesito permiso de cámara para leer el código QR.\nActívalo en Ajustes > Apps > Galería Infinite > Permisos.'
+                      ? 'Necesito permiso de cámara para leer el código QR.\nActívalo en Ajustes > Apps > Inf Gallery > Permisos.'
                       : 'No se pudo abrir la cámara (${error.errorCode.name}).',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white, fontSize: 16),
@@ -90,7 +90,7 @@ class _GiScanPageState extends State<GiScanPage> {
             right: 24,
             bottom: 48,
             child: Text(
-              'Apunta al código QR que aparece en el programa Galería Infinite de tu laptop',
+              'Apunta al código QR que aparece en el programa Inf Gallery de tu laptop',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white, fontSize: 16, shadows: [Shadow(blurRadius: 8)]),
             ),

@@ -1,6 +1,6 @@
 {
-    "appName": "Galería Infinite",
-    "welcomeMessage": "Καλωσορίσατε στην εφαρμογή Galería Infinite",
+    "appName": "Inf Gallery",
+    "welcomeMessage": "Καλωσορίσατε στην εφαρμογή Inf Gallery",
     "welcomeOptional": "Προαιρετικό",
     "welcomeTermsToggle": "Συμφωνώ με τους όρους και τις προυποθέσεις",
     "itemCount": "{count, plural, =1{{count} στοιχείο} other{{count} στοιχεία}}",

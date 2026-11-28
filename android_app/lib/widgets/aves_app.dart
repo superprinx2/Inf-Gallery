@@ -1,3 +1,4 @@
+import 'package:aves/sync/gi_updates.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -193,6 +194,8 @@ class _AvesAppState extends State<AvesApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _appSetup = _setup();
+    // Inf Gallery: buscar actualizaciones en GitHub al abrir la app.
+    Future.delayed(const Duration(seconds: 8), () => GiUpdates.instance.checkOnStartup(navigatorKey));
     _subscriptions.add(_mediaStoreChangeChannel.receiveBroadcastStream().cast<String?>().listen(_mediaStoreSource.onStoreChanged));
     _subscriptions.add(_newIntentChannel.receiveBroadcastStream().cast<Map?>().listen(_onNewIntent));
     _subscriptions.add(_analysisCompletionChannel.receiveBroadcastStream().listen((_) => _onAnalysisCompletion()));

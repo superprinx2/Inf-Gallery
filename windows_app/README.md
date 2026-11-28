@@ -1,6 +1,6 @@
 # galeria_infinite_pc
 
-Galería Infinite para PC
+Inf Gallery para PC
 
 ## Getting Started
 
