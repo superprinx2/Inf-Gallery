@@ -1,3 +1,0 @@
-In v1.15.7:
-- enjoy the app in Urdu
-Full changelog available on GitHub
