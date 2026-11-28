@@ -24,12 +24,27 @@
 
 ## Capturas
 
+**Programa de Windows** — esperando al celular / ya sincronizado:
+
+<p align="center">
+  <img src="docs/capturas/windows_esperando.png" width="420" alt="Programa de Windows esperando sincronización">
+  <img src="docs/capturas/windows_sincronizado.png" width="420" alt="Programa de Windows sincronizado con check verde">
+</p>
+
+**App Android:**
+
 <p align="center">
   <img src="docs/capturas/android_menu.png" width="200" alt="Menú con Sincronizar con PC">
   <img src="docs/capturas/android_vincular.png" width="200" alt="Vincular con la laptop">
   <img src="docs/capturas/android_conectado.png" width="200" alt="Conectado a la laptop">
   <img src="docs/capturas/android_mover.png" width="200" alt="Mover fotos del celular">
 </p>
+
+## Descargas
+
+En [Releases](https://github.com/superprinx2/Galeria-Infinite/releases/latest):
+- `GaleriaInfinite-Setup-1.0.0.exe` — instalador para Windows 10/11.
+- `GaleriaInfinite-1.0.0-android-arm64.apk` — la mayoría de celulares. (`-armv7` para celulares antiguos.)
 
 ## Cómo usarlo
 
