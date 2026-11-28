@@ -1,0 +1,515 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+import 'destination_layout.dart';
+import 'ledger.dart';
+import 'media_verifier.dart';
+
+/// Un elemento (foto o video) que vive en la nube.
+class CloudItem {
+  final String id;
+  final String? deleteKey;
+  final String? fileName;
+  final int? size;
+  final DateTime? taken;
+  final String? thumbUrl;
+  final bool isOwned;
+
+  const CloudItem({
+    required this.id,
+    this.deleteKey,
+    this.fileName,
+    this.size,
+    this.taken,
+    this.thumbUrl,
+    this.isOwned = true,
+  });
+
+  CloudItem copyWith({String? fileName, int? size, DateTime? taken, String? deleteKey}) => CloudItem(
+        id: id,
+        deleteKey: deleteKey ?? this.deleteKey,
+        fileName: fileName ?? this.fileName,
+        size: size ?? this.size,
+        taken: taken ?? this.taken,
+        thumbUrl: thumbUrl,
+        isOwned: isOwned,
+      );
+}
+
+class CloudPage {
+  final List<CloudItem> items;
+  final String? nextCursor;
+  const CloudPage(this.items, this.nextCursor);
+}
+
+/// La sesión con la nube expiró o no hay sesión iniciada.
+class CloudAuthException implements Exception {
+  final String message;
+  const CloudAuthException([this.message = 'Debes iniciar sesión en Google Fotos']);
+  @override
+  String toString() => message;
+}
+
+/// Fuente de fotos en la nube (Google Fotos u otra, o una falsa para pruebas).
+abstract class CloudSource {
+  Future<CloudPage> listPage(String? cursor);
+
+  /// Completa nombre de archivo, tamaño exacto y fecha.
+  Future<List<CloudItem>> resolve(List<CloudItem> items);
+
+  /// Descarga el original en [target]. Debe lanzar excepción si falla.
+  Future<void> download(CloudItem item, File target, {void Function(int received, int? total)? onProgress, CancelToken? cancel});
+
+  Future<void> trash(List<CloudItem> items);
+
+  Future<void> deletePermanently(List<CloudItem> items);
+
+  bool get canDeletePermanently;
+}
+
+class CancelToken {
+  bool _cancelled = false;
+  bool get isCancelled => _cancelled;
+  void cancel() => _cancelled = true;
+}
+
+class CancelledException implements Exception {
+  const CancelledException();
+  @override
+  String toString() => 'Cancelado';
+}
+
+enum DeleteMode { trash, permanent }
+
+extension DeleteModeX on DeleteMode {
+  String get id => name;
+  static DeleteMode parse(String? id) => id == 'permanent' ? DeleteMode.permanent : DeleteMode.trash;
+}
+
+enum EngineState { idle, running, pausing, paused, needsLogin, finished, error }
+
+class EngineProgress {
+  final EngineState state;
+  final int found;
+  final int migrated;
+  final int alreadyDone;
+  final int failed;
+  final int bytes;
+  final String? currentName;
+  final String? currentThumb;
+  final int currentReceived;
+  final int? currentTotal;
+  final double bytesPerSecond;
+  final String? message;
+  final List<String> log;
+
+  const EngineProgress({
+    this.state = EngineState.idle,
+    this.found = 0,
+    this.migrated = 0,
+    this.alreadyDone = 0,
+    this.failed = 0,
+    this.bytes = 0,
+    this.currentName,
+    this.currentThumb,
+    this.currentReceived = 0,
+    this.currentTotal,
+    this.bytesPerSecond = 0,
+    this.message,
+    this.log = const [],
+  });
+
+  Map<String, Object?> toJson() => {
+        'state': state.name,
+        'found': found,
+        'migrated': migrated,
+        'alreadyDone': alreadyDone,
+        'failed': failed,
+        'bytes': bytes,
+        'currentName': currentName,
+        'currentReceived': currentReceived,
+        'currentTotal': currentTotal,
+        'bytesPerSecond': bytesPerSecond,
+        'message': message,
+      };
+
+  static EngineProgress fromJson(Map<String, Object?> j) => EngineProgress(
+        state: EngineState.values.where((e) => e.name == j['state']).firstOrNull ?? EngineState.idle,
+        found: (j['found'] as num?)?.toInt() ?? 0,
+        migrated: (j['migrated'] as num?)?.toInt() ?? 0,
+        alreadyDone: (j['alreadyDone'] as num?)?.toInt() ?? 0,
+        failed: (j['failed'] as num?)?.toInt() ?? 0,
+        bytes: (j['bytes'] as num?)?.toInt() ?? 0,
+        currentName: j['currentName'] as String?,
+        currentReceived: (j['currentReceived'] as num?)?.toInt() ?? 0,
+        currentTotal: (j['currentTotal'] as num?)?.toInt(),
+        bytesPerSecond: (j['bytesPerSecond'] as num?)?.toDouble() ?? 0,
+        message: j['message'] as String?,
+      );
+}
+
+/// Motor que migra la nube a la laptop **foto por foto**:
+/// descargar → verificar → mover a su carpeta → registrar → borrar el original → registrar.
+///
+/// El original **solo** se borra si la copia local pasó la verificación.
+/// Todo queda en el [Ledger], así una interrupción nunca obliga a empezar de cero.
+class MigrationEngine {
+  final CloudSource source;
+  final Ledger ledger;
+  final DestinationLayout layout;
+  DeleteMode deleteMode;
+  final int maxConsecutiveErrors;
+  final int maxAttemptsPerItem;
+  final Future<int?> Function()? freeBytes;
+  final int minFreeBytes;
+  final String idPrefix;
+
+  final _controller = StreamController<EngineProgress>.broadcast();
+  EngineProgress _p = const EngineProgress();
+  final List<String> _log = [];
+  bool _pauseRequested = false;
+  CancelToken? _cancel;
+  Future<void>? _running;
+
+  MigrationEngine({
+    required this.source,
+    required this.ledger,
+    required this.layout,
+    this.deleteMode = DeleteMode.trash,
+    this.maxConsecutiveErrors = 8,
+    this.maxAttemptsPerItem = 3,
+    this.freeBytes,
+    this.minFreeBytes = 512 * 1024 * 1024,
+    this.idPrefix = 'gp:',
+  }) {
+    _p = EngineProgress(
+      migrated: ledger.count(ItemStatus.deleted),
+      bytes: ledger.totalBytesSaved,
+    );
+  }
+
+  Stream<EngineProgress> get progress => _controller.stream;
+  EngineProgress get snapshot => _p;
+  bool get isRunning => _running != null;
+
+  void _emit(EngineProgress Function(EngineProgress) update) {
+    final next = update(_p);
+    _p = EngineProgress(
+      state: next.state,
+      found: next.found,
+      migrated: next.migrated,
+      alreadyDone: next.alreadyDone,
+      failed: next.failed,
+      bytes: next.bytes,
+      currentName: next.currentName,
+      currentThumb: next.currentThumb,
+      currentReceived: next.currentReceived,
+      currentTotal: next.currentTotal,
+      bytesPerSecond: next.bytesPerSecond,
+      message: next.message,
+      log: List.unmodifiable(_log),
+    );
+    if (!_controller.isClosed) _controller.add(_p);
+  }
+
+  void _addLog(String line) {
+    final now = DateTime.now();
+    final ts = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+    _log.add('$ts  $line');
+    if (_log.length > 300) _log.removeRange(0, _log.length - 300);
+  }
+
+  EngineProgress _with({
+    EngineState? state,
+    int? found,
+    int? migrated,
+    int? alreadyDone,
+    int? failed,
+    int? bytes,
+    Object? currentName = _keep,
+    Object? currentThumb = _keep,
+    int? currentReceived,
+    Object? currentTotal = _keep,
+    double? bytesPerSecond,
+    Object? message = _keep,
+  }) =>
+      EngineProgress(
+        state: state ?? _p.state,
+        found: found ?? _p.found,
+        migrated: migrated ?? _p.migrated,
+        alreadyDone: alreadyDone ?? _p.alreadyDone,
+        failed: failed ?? _p.failed,
+        bytes: bytes ?? _p.bytes,
+        currentName: identical(currentName, _keep) ? _p.currentName : currentName as String?,
+        currentThumb: identical(currentThumb, _keep) ? _p.currentThumb : currentThumb as String?,
+        currentReceived: currentReceived ?? _p.currentReceived,
+        currentTotal: identical(currentTotal, _keep) ? _p.currentTotal : currentTotal as int?,
+        bytesPerSecond: bytesPerSecond ?? _p.bytesPerSecond,
+        message: identical(message, _keep) ? _p.message : message as String?,
+      );
+
+  /// Inicia o reanuda. Si ya está corriendo no hace nada.
+  Future<void> start() {
+    if (_running != null) return _running!;
+    _pauseRequested = false;
+    _cancel = CancelToken();
+    final run = _run().whenComplete(() {
+      _running = null;
+      _cancel = null;
+    });
+    _running = run;
+    return run;
+  }
+
+  /// Pide pausar: termina de forma segura (nunca deja un borrado a medias).
+  void pause() {
+    if (_running == null) return;
+    _pauseRequested = true;
+    _cancel?.cancel();
+    _emit((_) => _with(state: EngineState.pausing, message: 'Pausando de forma segura…'));
+  }
+
+  Future<void> dispose() async {
+    pause();
+    try {
+      await _running;
+    } catch (_) {}
+    await _controller.close();
+  }
+
+  String _ledgerId(CloudItem item) => '$idPrefix${item.id}';
+
+  Directory get _tmpDir => Directory(p.join(layout.root, Ledger.folderName, 'tmp'));
+
+  Future<void> _run() async {
+    _addLog('Iniciando migración (${deleteMode == DeleteMode.permanent ? 'borrado permanente' : 'enviar a papelera'})');
+    _emit((_) => _with(state: EngineState.running, message: 'Buscando fotos…', failed: 0));
+    try {
+      await _tmpDir.create(recursive: true);
+      await _finishPendingDeletes();
+      var consecutiveErrors = 0;
+      var passesWithoutWork = 0;
+      // Varias pasadas: como borramos mientras avanzamos, la lista cambia.
+      while (!_pauseRequested) {
+        String? cursor;
+        var didWork = false;
+        var seen = 0;
+        do {
+          if (_pauseRequested) break;
+          final page = await source.listPage(cursor);
+          cursor = page.nextCursor;
+          final pending = <CloudItem>[];
+          for (final item in page.items) {
+            seen++;
+            final rec = ledger[_ledgerId(item)];
+            if (ledger.isFinished(_ledgerId(item))) {
+              continue;
+            }
+            if (!item.isOwned) {
+              await ledger.record(LedgerRecord(id: _ledgerId(item), status: ItemStatus.skipped, time: DateTime.now(), error: 'Compartido por otra persona'));
+              continue;
+            }
+            if (rec != null && rec.attempts >= maxAttemptsPerItem && (rec.status == ItemStatus.failed || rec.status == ItemStatus.saved)) continue;
+            if (rec != null && rec.status == ItemStatus.saved) {
+              // Ya está guardado en la laptop: solo falta borrar el original.
+              if (_pauseRequested) break;
+              final ok = await _retryDelete(rec);
+              didWork = true;
+              consecutiveErrors = ok ? 0 : consecutiveErrors + 1;
+              if (consecutiveErrors >= maxConsecutiveErrors) {
+                throw StateError('Demasiados errores seguidos ($consecutiveErrors). Revisa tu internet o la sesión de Google.');
+              }
+              continue;
+            }
+            pending.add(item);
+          }
+          _emit((_) => _with(found: _p.found < seen ? seen : _p.found));
+          if (pending.isEmpty) continue;
+          final resolved = await source.resolve(pending);
+          for (final item in resolved) {
+            if (_pauseRequested) break;
+            final ok = await _processOne(item);
+            didWork = true;
+            if (ok) {
+              consecutiveErrors = 0;
+            } else {
+              consecutiveErrors++;
+              if (consecutiveErrors >= maxConsecutiveErrors) {
+                throw StateError('Demasiados errores seguidos ($consecutiveErrors). Revisa tu internet o la sesión de Google.');
+              }
+            }
+          }
+        } while (cursor != null && cursor.isNotEmpty);
+
+        if (_pauseRequested) break;
+        if (!didWork) {
+          passesWithoutWork++;
+          if (passesWithoutWork >= 1) break;
+        } else {
+          passesWithoutWork = 0;
+        }
+      }
+      if (_pauseRequested) {
+        _addLog('Pausado. El avance quedó guardado.');
+        _emit((_) => _with(state: EngineState.paused, message: 'En pausa. Puedes continuar cuando quieras.', currentName: null, currentThumb: null, currentReceived: 0, currentTotal: null, bytesPerSecond: 0));
+      } else {
+        _addLog('¡Migración completa!');
+        _emit((_) => _with(state: EngineState.finished, message: '¡Listo! Todas tus fotos están en la laptop.', currentName: null, currentThumb: null, currentReceived: 0, currentTotal: null, bytesPerSecond: 0));
+      }
+    } on CloudAuthException catch (e) {
+      _addLog('Sesión requerida: $e');
+      _emit((_) => _with(state: EngineState.needsLogin, message: e.toString(), bytesPerSecond: 0));
+    } catch (e) {
+      _addLog('Detenido por error: $e');
+      _emit((_) => _with(state: EngineState.error, message: '$e', bytesPerSecond: 0));
+    }
+  }
+
+  /// Si el proceso se cortó entre "guardado" y "borrado", termina esos borrados
+  /// — solo si la copia local sigue existiendo y su huella coincide.
+  Future<void> _finishPendingDeletes() async {
+    // Una vez por sesión se reintenta cada borrado pendiente (la copia local ya existe).
+    final pending = ledger.withStatus(ItemStatus.saved).toList();
+    if (pending.isEmpty) return;
+    _addLog('Retomando ${pending.length} borrado(s) pendiente(s) de la sesión anterior');
+    for (final rec in pending) {
+      if (_pauseRequested) return;
+      await _retryDelete(rec);
+    }
+  }
+
+  /// Borra el original de un elemento que ya está guardado y verificado en la laptop.
+  Future<bool> _retryDelete(LedgerRecord rec) async {
+    final path = rec.path;
+    if (path == null || rec.key == null) {
+      await ledger.record(LedgerRecord(id: rec.id, status: ItemStatus.failed, time: DateTime.now(), name: rec.name, error: 'Registro incompleto', attempts: rec.attempts + 1));
+      return false;
+    }
+    final check = await MediaVerifier.verifyFile(File(path), expectedSha256: rec.sha256, allowUnknownFormat: true);
+    if (!check.ok) {
+      _addLog('No se borra ${rec.name}: la copia local no pasó la verificación (${check.error})');
+      await ledger.record(LedgerRecord(id: rec.id, status: ItemStatus.failed, time: DateTime.now(), name: rec.name, error: 'Copia local inválida: ${check.error}', attempts: rec.attempts + 1, key: rec.key));
+      _emit((_) => _with(failed: _p.failed + 1));
+      return false;
+    }
+    final item = CloudItem(id: rec.id.substring(idPrefix.length), deleteKey: rec.key, fileName: rec.name);
+    try {
+      _emit((_) => _with(currentName: rec.name, message: 'Borrando de la nube ${rec.name}'));
+      await _deleteRemote(item);
+    } on CloudAuthException {
+      rethrow;
+    } catch (e) {
+      await ledger.record(LedgerRecord(id: rec.id, status: ItemStatus.saved, time: DateTime.now(), name: rec.name, path: rec.path, sha256: rec.sha256, size: rec.size, key: rec.key, error: '$e', attempts: rec.attempts + 1));
+      _addLog('✗ No se pudo borrar ${rec.name} de la nube: $e');
+      _emit((_) => _with(failed: _p.failed + 1));
+      return false;
+    }
+    await ledger.record(LedgerRecord(id: rec.id, status: ItemStatus.deleted, time: DateTime.now(), name: rec.name, path: rec.path, sha256: rec.sha256, size: rec.size, key: rec.key));
+    _addLog('✓ Borrado pendiente completado: ${rec.name}');
+    _emit((_) => _with(migrated: _p.migrated + 1));
+    return true;
+  }
+
+  Future<void> _deleteRemote(CloudItem item) async {
+    await source.trash([item]);
+    if (deleteMode == DeleteMode.permanent) {
+      if (!source.canDeletePermanently) {
+        throw StateError('El borrado permanente aún no está disponible. Usa "Enviar a papelera" o activa el aprendizaje.');
+      }
+      await source.deletePermanently([item]);
+    }
+  }
+
+  Future<bool> _processOne(CloudItem item) async {
+    final id = _ledgerId(item);
+    final prev = ledger[id];
+    final name = DestinationLayout.sanitizeFileName(item.fileName ?? '${item.id}.jpg');
+    final tmp = File(p.join(_tmpDir.path, '${DestinationLayout.sanitizeFileName(item.id)}.part'));
+    _emit((_) => _with(currentName: name, currentThumb: item.thumbUrl, currentReceived: 0, currentTotal: item.size, message: 'Descargando $name'));
+    try {
+      if (freeBytes != null) {
+        final free = await freeBytes!();
+        final needed = (item.size ?? 50 * 1024 * 1024) + minFreeBytes;
+        if (free != null && free < needed) {
+          _pauseRequested = true;
+          throw StateError('Espacio insuficiente en el disco destino. Libera espacio o elige otra carpeta.');
+        }
+      }
+      if (await tmp.exists()) await tmp.delete();
+      final sw = Stopwatch()..start();
+      var lastTick = 0;
+      await source.download(item, tmp, cancel: _cancel, onProgress: (received, total) {
+        final ms = sw.elapsedMilliseconds;
+        if (ms - lastTick < 200 && (total == null || received < total)) return;
+        lastTick = ms;
+        final speed = ms > 0 ? received * 1000 / ms : 0.0;
+        _emit((_) => _with(currentReceived: received, currentTotal: total ?? item.size, bytesPerSecond: speed));
+      });
+      if (_cancel?.isCancelled ?? false) throw const CancelledException();
+
+      // 1) Verificar la descarga contra el tamaño exacto que reporta la nube.
+      final v1 = await MediaVerifier.verifyFile(tmp, expectedSize: item.size);
+      if (!v1.ok) throw StateError('Verificación fallida: ${v1.error}');
+
+      // 2) Mover a su carpeta final y volver a verificar (misma huella).
+      final target = await layout.uniqueTarget(name, item.taken);
+      await _moveFile(tmp, target);
+      if (item.taken != null) {
+        try {
+          await target.setLastModified(item.taken!);
+        } catch (_) {}
+      }
+      final v2 = await MediaVerifier.verifyFile(target, expectedSize: v1.size, expectedSha256: v1.sha256);
+      if (!v2.ok) throw StateError('Verificación final fallida: ${v2.error}');
+
+      await ledger.record(LedgerRecord(id: id, status: ItemStatus.saved, time: DateTime.now(), name: name, path: target.path, sha256: v2.sha256, size: v2.size, key: item.deleteKey, attempts: prev?.attempts ?? 0));
+      _addLog('✓ Guardado y verificado: ${p.relative(target.path, from: layout.root)}');
+
+      // 3) Ahora sí: borrar el original de la nube.
+      _emit((_) => _with(message: 'Borrando de la nube $name'));
+      await _deleteRemote(item);
+      await ledger.record(LedgerRecord(id: id, status: ItemStatus.deleted, time: DateTime.now(), name: name, path: target.path, sha256: v2.sha256, size: v2.size, key: item.deleteKey));
+      _emit((_) => _with(migrated: _p.migrated + 1, bytes: _p.bytes + (v2.size ?? 0)));
+      return true;
+    } on CloudAuthException {
+      rethrow;
+    } on CancelledException {
+      if (await tmp.exists()) await tmp.delete().catchError((_) => tmp);
+      return true;
+    } catch (e) {
+      if (_pauseRequested && e is StateError && e.message.startsWith('Espacio')) {
+        _addLog('✗ $e');
+        _emit((_) => _with(message: e.message));
+        rethrow;
+      }
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+      // Si ya se había guardado pero falló el borrado remoto, queda en "saved"
+      // y se reintentará el borrado la próxima vez.
+      final now = ledger[id];
+      if (now != null && now.status == ItemStatus.saved) {
+        await ledger.record(LedgerRecord(id: id, status: ItemStatus.saved, time: DateTime.now(), name: now.name, path: now.path, sha256: now.sha256, size: now.size, key: now.key, error: '$e', attempts: now.attempts + 1));
+      } else {
+        await ledger.record(LedgerRecord(id: id, status: ItemStatus.failed, time: DateTime.now(), name: name, error: '$e', attempts: (prev?.attempts ?? 0) + 1, key: item.deleteKey));
+      }
+      _addLog('✗ $name: $e');
+      _emit((_) => _with(failed: _p.failed + 1));
+      return false;
+    }
+  }
+
+  static Future<void> _moveFile(File from, File to) async {
+    try {
+      await from.rename(to.path);
+    } on FileSystemException {
+      // Distinto disco: copiar y borrar.
+      await from.copy(to.path);
+      await from.delete();
+    }
+  }
+}
+
+const Object _keep = Object();

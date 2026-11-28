@@ -1,0 +1,445 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:gi_core/gi_core.dart';
+
+import 'cdp.dart';
+import 'chrome_launcher.dart';
+
+/// Plantilla aprendida del usuario para borrar definitivamente desde la papelera.
+class LearnedAction {
+  final String rpcId;
+  final String template; // JSON con "__GI_KEYS__" donde van las claves
+
+  const LearnedAction(this.rpcId, this.template);
+
+  Map<String, String> toJson() => {'rpc': rpcId, 'tpl': template};
+
+  static LearnedAction? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final rpc = j['rpc'], tpl = j['tpl'];
+    if (rpc is! String || tpl is! String || !tpl.contains('"__GI_KEYS__"'))
+      return null;
+    return LearnedAction(rpc, tpl);
+  }
+}
+
+enum GoogleConnState { disconnected, browserOpen, loggedIn }
+
+/// Fuente "Google Fotos" que funciona a través de la ventana de Chrome en la que
+/// el usuario inició sesión. Usa las mismas llamadas internas que la web de
+/// Google Fotos (descubiertas por el proyecto abierto Google-Photos-Toolkit).
+class GooglePhotosSource implements CloudSource {
+  final int port;
+  final CdpBrowser _browser;
+  CdpConnection? _page;
+  String? _userAgent;
+  LearnedAction? learnedPurge;
+  final HttpClient _http = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 20)
+    ..idleTimeout = const Duration(seconds: 30);
+
+  /// Se llama cuando se aprende el borrado permanente.
+  void Function(LearnedAction action)? onLearned;
+  StreamSubscription? _learnSub;
+  bool _learning = false;
+
+  GooglePhotosSource({this.port = ChromeLauncher.debugPort, this.learnedPurge})
+      : _browser = CdpBrowser(port) {
+    _http.autoUncompress = true;
+  }
+
+  bool get isLearning => _learning;
+
+  @override
+  bool get canDeletePermanently => learnedPurge != null;
+
+  Future<void> dispose() async {
+    await _learnSub?.cancel();
+    await _page?.close();
+    _browser.close();
+    _http.close(force: true);
+  }
+
+  // ---------------------------------------------------------------- conexión
+
+  Future<bool> browserAlive() => _browser.isAlive();
+
+  Future<void> openBrowser() async {
+    if (await _browser.isAlive()) {
+      // Ya está abierto: traer/abrir pestaña de Google Fotos.
+      final ts = await _browser.targets();
+      if (!ts.any(
+          (t) => t.type == 'page' && t.url.contains('photos.google.com'))) {
+        await _browser.newTab('https://photos.google.com/');
+      }
+      return;
+    }
+    await ChromeLauncher.launch(port: port);
+    for (var i = 0; i < 40; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (await _browser.isAlive()) return;
+    }
+    throw StateError(
+        'Chrome no respondió. Ciérralo por completo e inténtalo de nuevo.');
+  }
+
+  Future<CdpConnection> _ensurePage() async {
+    final existing = _page;
+    if (existing != null && !existing.isClosed) return existing;
+    if (!await _browser.isAlive())
+      throw const CloudAuthException(
+          'Abre Google Fotos con el botón "Conectar Google Fotos"');
+    _userAgent ??= await _browser.userAgent();
+    var targets = (await _browser.targets())
+        .where((t) =>
+            t.type == 'page' && t.url.startsWith('https://photos.google.com'))
+        .toList();
+    if (targets.isEmpty) {
+      await _browser.newTab('https://photos.google.com/');
+      await Future<void>.delayed(const Duration(seconds: 3));
+      targets = (await _browser.targets())
+          .where((t) =>
+              t.type == 'page' && t.url.startsWith('https://photos.google.com'))
+          .toList();
+    }
+    if (targets.isEmpty || targets.first.wsUrl == null) {
+      throw const CloudAuthException(
+          'Inicia sesión en Google Fotos en la ventana de Chrome');
+    }
+    final conn = await CdpConnection.connect(targets.first.wsUrl!);
+    _page = conn;
+    return conn;
+  }
+
+  /// Estado de la conexión y correo de la cuenta (si se puede leer).
+  Future<(GoogleConnState, String?)> checkState() async {
+    try {
+      if (!await _browser.isAlive())
+        return (GoogleConnState.disconnected, null);
+      final page = await _ensurePage();
+      final r = await page.evaluate('''(() => {
+        const w = window.WIZ_global_data;
+        if (!w || !w.SNlM0e) return null;
+        return JSON.stringify({account: w.oPEP7c || ''});
+      })()''', timeout: const Duration(seconds: 8));
+      if (r is! String) return (GoogleConnState.browserOpen, null);
+      final j = jsonDecode(r) as Map;
+      final acct = j['account'] as String?;
+      return (
+        GoogleConnState.loggedIn,
+        acct == null || acct.isEmpty ? null : acct
+      );
+    } catch (_) {
+      _page = null;
+      return (
+        await _browser.isAlive()
+            ? GoogleConnState.browserOpen
+            : GoogleConnState.disconnected,
+        null
+      );
+    }
+  }
+
+  // --------------------------------------------------------------- llamadas RPC
+
+  static const _rpcJs = r'''
+async (rpcid, payloadJson) => {
+  const w = window.WIZ_global_data;
+  if (!w || !w.SNlM0e) return JSON.stringify({auth: false});
+  const wrapped = [[[rpcid, payloadJson, null, 'generic']]];
+  const body = 'f.req=' + encodeURIComponent(JSON.stringify(wrapped)) + '&at=' + encodeURIComponent(w.SNlM0e) + '&';
+  const params = new URLSearchParams({rpcids: rpcid, 'source-path': location.pathname, 'f.sid': w.FdrFJe, bl: w.cfb2h, pageId: 'none', rt: 'c'});
+  const url = 'https://photos.google.com' + (w.eptZe || '/') + 'data/batchexecute?' + params.toString();
+  let last = '';
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const r = await fetch(url, {method: 'POST', credentials: 'include', headers: {'content-type': 'application/x-www-form-urlencoded;charset=UTF-8'}, body});
+      if (r.status === 401 || r.status === 403) return JSON.stringify({auth: false});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const text = await r.text();
+      const line = text.split('\n').find(l => l.includes('wrb.fr'));
+      if (!line) throw new Error('Respuesta sin datos');
+      const outer = JSON.parse(line);
+      const payload = outer && outer[0] && outer[0][2];
+      return JSON.stringify({ok: true, data: payload ? JSON.parse(payload) : null});
+    } catch (e) {
+      last = String(e);
+      await new Promise(res => setTimeout(res, 1500 * attempt));
+    }
+  }
+  return JSON.stringify({ok: false, error: last});
+}''';
+
+  Future<Object?> rpc(String rpcId, Object? payload) async {
+    final page = await _ensurePage();
+    final expr =
+        '($_rpcJs)(${jsonEncode(rpcId)}, ${jsonEncode(jsonEncode(payload))})';
+    Object? r;
+    try {
+      r = await page.evaluate(expr);
+    } on CdpException catch (e) {
+      _page = null;
+      throw CloudAuthException('Se perdió la conexión con Chrome: $e');
+    }
+    if (r is! String) throw StateError('Respuesta inesperada de Google Fotos');
+    final j = jsonDecode(r) as Map;
+    if (j['auth'] == false)
+      throw const CloudAuthException(
+          'La sesión de Google Fotos no está iniciada o expiró');
+    if (j['ok'] != true)
+      throw StateError('Google Fotos no respondió (${j['error']})');
+    return j['data'];
+  }
+
+  // ------------------------------------------------------------ CloudSource
+
+  static T? _at<T>(Object? list, List<int> path) {
+    Object? cur = list;
+    for (final i in path) {
+      if (cur is List && i >= 0 && i < cur.length) {
+        cur = cur[i];
+      } else if (cur is List && i < 0 && cur.length + i >= 0) {
+        cur = cur[cur.length + i];
+      } else {
+        return null;
+      }
+    }
+    return cur is T ? cur : null;
+  }
+
+  /// Convierte un elemento crudo de la lista de la biblioteca (lcxiM).
+  static CloudItem? parseLibraryItem(Object? raw) {
+    final mediaKey = _at<String>(raw, [0]);
+    if (mediaKey == null) return null;
+    final ts = _at<num>(raw, [2]);
+    final dedup = _at<String>(raw, [3]);
+    var owned = true;
+    final ownership = _at<List>(raw, [7]);
+    if (ownership != null) {
+      owned = !ownership.any((e) => e is List && e.contains(27));
+    }
+    return CloudItem(
+      id: mediaKey,
+      deleteKey: dedup,
+      taken:
+          ts != null ? DateTime.fromMillisecondsSinceEpoch(ts.toInt()) : null,
+      thumbUrl: _at<String>(raw, [1, 0]),
+      isOwned: owned,
+    );
+  }
+
+  @override
+  Future<CloudPage> listPage(String? cursor) async {
+    final data = await rpc('lcxiM', [cursor, null, 500, null, 1, 3]);
+    final rawItems = _at<List>(data, [0]) ?? const [];
+    final items =
+        rawItems.map(parseLibraryItem).whereType<CloudItem>().toList();
+    final next = _at<String>(data, [1]);
+    return CloudPage(items, next);
+  }
+
+  @override
+  Future<List<CloudItem>> resolve(List<CloudItem> items) async {
+    final out = <CloudItem>[];
+    for (var i = 0; i < items.length; i += 100) {
+      final chunk =
+          items.sublist(i, i + 100 > items.length ? items.length : i + 100);
+      final keys = chunk.map((e) => [e.id]).toList();
+      final filler = List<Object?>.filled(36, null)
+        ..[24] = []
+        ..[35] = [];
+      Map<String, (String?, int?)> info = {};
+      try {
+        final data = await rpc('EWgK9e', [
+          [
+            [keys],
+            [filler]
+          ]
+        ]);
+        final list = _at<List>(data, [0, 1]) ?? const [];
+        for (final it in list) {
+          final key = _at<String>(it, [0]);
+          if (key == null) continue;
+          info[key] = (_at<String>(it, [1, 3]), _at<num>(it, [1, 9])?.toInt());
+        }
+      } on CloudAuthException {
+        rethrow;
+      } catch (_) {
+        // Sin info extra: se descargará igual y se verificará por formato.
+      }
+      for (final e in chunk) {
+        final inf = info[e.id];
+        out.add(e.copyWith(fileName: inf?.$1, size: inf?.$2));
+      }
+    }
+    return out;
+  }
+
+  /// Obtiene la URL del archivo original.
+  Future<String?> originalUrl(CloudItem item) async {
+    final data = await rpc('VrseUb', [item.id, null, null, null, null]);
+    final orig = _at<String>(data, [7]) ?? _at<String>(data, [1]);
+    if (orig != null && orig.startsWith('http')) return orig;
+    final thumb = item.thumbUrl ?? _at<String>(data, [0, 1, 0]);
+    if (thumb == null) return null;
+    final isVideo =
+        MediaVerifier.kindOf(item.fileName ?? '') == MediaKind.video;
+    return '$thumb=${isVideo ? 'dv' : 'd'}';
+  }
+
+  Future<String> _cookieHeaderFor(String url) async {
+    final page = await _ensurePage();
+    final r = await page.send('Network.getCookies', {
+      'urls': [url]
+    });
+    final cookies = (r['cookies'] as List?) ?? const [];
+    return cookies
+        .whereType<Map>()
+        .map((c) => '${c['name']}=${c['value']}')
+        .join('; ');
+  }
+
+  @override
+  Future<void> download(CloudItem item, File target,
+      {void Function(int received, int? total)? onProgress,
+      CancelToken? cancel}) async {
+    final url = await originalUrl(item);
+    if (url == null)
+      throw StateError('Google Fotos no entregó el enlace de descarga');
+    var uri = Uri.parse(url);
+    HttpClientResponse? res;
+    for (var hop = 0; hop < 8; hop++) {
+      final req = await _http.getUrl(uri);
+      req.followRedirects = false;
+      req.headers.set(HttpHeaders.userAgentHeader, _userAgent ?? 'Mozilla/5.0');
+      final cookie = await _cookieHeaderFor(uri.toString());
+      if (cookie.isNotEmpty) req.headers.set(HttpHeaders.cookieHeader, cookie);
+      final r = await req.close();
+      if (r.isRedirect || (r.statusCode >= 300 && r.statusCode < 400)) {
+        final loc = r.headers.value(HttpHeaders.locationHeader);
+        await r.drain<void>();
+        if (loc == null) throw StateError('Redirección sin destino');
+        uri = uri.resolve(loc);
+        continue;
+      }
+      res = r;
+      break;
+    }
+    if (res == null) throw StateError('Demasiadas redirecciones');
+    if (res.statusCode == 401 || res.statusCode == 403) {
+      await res.drain<void>();
+      throw const CloudAuthException(
+          'Google rechazó la descarga: vuelve a iniciar sesión');
+    }
+    if (res.statusCode != 200) {
+      await res.drain<void>();
+      throw StateError('Descarga fallida (HTTP ${res.statusCode})');
+    }
+    final ctype = res.headers.contentType?.mimeType ?? '';
+    if (ctype.startsWith('text/html')) {
+      await res.drain<void>();
+      throw const CloudAuthException('Google pidió iniciar sesión de nuevo');
+    }
+    final total = res.contentLength > 0 ? res.contentLength : item.size;
+    final sink = target.openWrite();
+    var received = 0;
+    try {
+      await for (final chunk in res.timeout(const Duration(seconds: 60))) {
+        if (cancel?.isCancelled ?? false) throw const CancelledException();
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+    if (res.contentLength > 0 && received != res.contentLength) {
+      throw StateError(
+          'Descarga incompleta ($received de ${res.contentLength} bytes)');
+    }
+  }
+
+  @override
+  Future<void> trash(List<CloudItem> items) async {
+    final keys = items.map((e) => e.deleteKey).whereType<String>().toList();
+    if (keys.length != items.length)
+      throw StateError('Falta la clave para borrar en Google Fotos');
+    await rpc('XwAOJf', [null, 1, keys, 3]);
+  }
+
+  @override
+  Future<void> deletePermanently(List<CloudItem> items) async {
+    final action = learnedPurge;
+    if (action == null)
+      throw StateError('Aún no se aprendió el borrado permanente');
+    final keys = items.map((e) => e.deleteKey).whereType<String>().toList();
+    final payload = jsonDecode(
+        action.template.replaceAll('"__GI_KEYS__"', jsonEncode(keys)));
+    await rpc(action.rpcId, payload);
+  }
+
+  // ---------------------------------------------- aprendizaje (modo "IA")
+
+  /// Observa la red de Chrome mientras el usuario borra UNA foto de la papelera
+  /// de forma permanente, y aprende cómo hacerlo para repetirlo automáticamente.
+  Future<void> startLearning() async {
+    final page = await _ensurePage();
+    await page.send('Network.enable');
+    await page
+        .send('Page.navigate', {'url': 'https://photos.google.com/trash'});
+    _learning = true;
+    await _learnSub?.cancel();
+    _learnSub = page.events.listen((ev) {
+      if (ev['method'] != 'Network.requestWillBeSent') return;
+      final req = (ev['params'] as Map?)?['request'] as Map?;
+      final url = req?['url'] as String? ?? '';
+      final post = req?['postData'] as String?;
+      if (!url.contains('batchexecute') || post == null) return;
+      final learned = learnFromRequest(url, post);
+      if (learned != null) {
+        learnedPurge = learned;
+        _learning = false;
+        _learnSub?.cancel();
+        page.send('Network.disable').catchError((_) => <String, Object?>{});
+        onLearned?.call(learned);
+      }
+    });
+  }
+
+  Future<void> stopLearning() async {
+    _learning = false;
+    await _learnSub?.cancel();
+    _learnSub = null;
+  }
+
+  /// Analiza una petición de la web de Google Fotos. Devuelve la plantilla si
+  /// es un borrado de papelera (XwAOJf con acción distinta de "mover a
+  /// papelera" (1) y de "restaurar" (3)).
+  static LearnedAction? learnFromRequest(String url, String postData) {
+    try {
+      final rpcids = Uri.parse(url).queryParameters['rpcids'];
+      if (rpcids != 'XwAOJf') return null;
+      final form = Uri.splitQueryString(postData);
+      final freq = form['f.req'];
+      if (freq == null) return null;
+      final outer = jsonDecode(freq);
+      final inner = _at<String>(outer, [0, 0, 1]);
+      if (inner == null) return null;
+      final payload = jsonDecode(inner);
+      if (payload is! List || payload.length < 3) return null;
+      final action = payload[1];
+      if (action == 1 || action == 3) return null;
+      if (payload[2] is! List ||
+          (payload[2] as List).isEmpty ||
+          (payload[2] as List).any((e) => e is! String)) return null;
+      final tpl = List<Object?>.from(payload);
+      tpl[2] = '__GI_KEYS__';
+      return LearnedAction('XwAOJf', jsonEncode(tpl));
+    } catch (_) {
+      return null;
+    }
+  }
+}

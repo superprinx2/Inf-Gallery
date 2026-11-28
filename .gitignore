@@ -1,0 +1,25 @@
+# Compilaciones
+build/
+dist/
+**/build/
+.dart_tool/
+**/.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+**/ephemeral/
+*.iml
+.idea/
+.vscode/
+**/.gradle/
+**/local.properties
+**/android/.kotlin/
+
+# Secretos de firma (NUNCA subir)
+**/key.properties
+*.jks
+*.keystore
+
+# Pruebas / temporales
+coverage/
+*.log
+branding/out/*.ico

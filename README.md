@@ -1,0 +1,105 @@
+<p align="center">
+  <img src="docs/capturas/logo.png" width="128" alt="Logo de Galería Infinite">
+</p>
+
+<h1 align="center">Galería Infinite</h1>
+
+<p align="center">
+  <b>Pasa las fotos de Google Fotos a tu computadora mediante sincronización e IA, y libera espacio en la nube y en tu celular.</b><br>
+  App de galería para Android + programa para Windows 11, conectados por Wi-Fi.
+</p>
+
+---
+
+## ¿Qué hace?
+
+| | |
+|---|---|
+| 📱 **Galería completa para Android** | Basada en [Aves](https://github.com/deckerst/aves), una de las mejores galerías de código abierto: línea de tiempo, álbumes, mapa, búsqueda, visor de videos y metadatos. Puede ser tu galería predeterminada. |
+| ☁️ **Google Fotos → laptop** | El programa de Windows abre Google Fotos en una ventana de Chrome **donde inicias sesión tú mismo**. Luego descarga cada foto **original**, comprueba que está completa y **solo entonces la borra** de Google Fotos (papelera o borrado permanente, tú eliges). |
+| 🔁 **Celular → laptop** | Mueve las fotos y videos guardados en el celular a la laptop. Cada archivo se borra del celular **solo cuando la laptop confirma que lo recibió idéntico** (misma huella SHA-256). Opción de mover automáticamente cada foto nueva. |
+| 🔒 **Sigue con el celular bloqueado** | Servicio en primer plano con notificación fija: la sincronización solo se detiene cuando tú la detienes o cierras la app. |
+| ⏯️ **Retoma donde quedó** | Todo el avance se guarda en un registro (`.galeria-infinite/progreso.jsonl` dentro de la carpeta destino). Si se corta la luz, el internet o cierras el programa, al volver continúa sin repetir nada. |
+| 🧠 **Asistente que aprende** | Google no ofrece una forma oficial de borrar definitivamente. Galería Infinite **observa una vez** cómo lo haces tú en la papelera y después lo repite por ti, foto por foto. |
+
+## Capturas
+
+<p align="center">
+  <img src="docs/capturas/android_menu.png" width="200" alt="Menú con Sincronizar con PC">
+  <img src="docs/capturas/android_vincular.png" width="200" alt="Vincular con la laptop">
+  <img src="docs/capturas/android_conectado.png" width="200" alt="Conectado a la laptop">
+  <img src="docs/capturas/android_mover.png" width="200" alt="Mover fotos del celular">
+</p>
+
+## Cómo usarlo
+
+1. **En la laptop:** instala y abre *Galería Infinite* (`GaleriaInfinite-Setup.exe`). Verás un **código QR**.
+2. **En el celular:** instala la APK, abre el menú ☰ → **Sincronizar con PC** → **Escanear código QR**.
+   - ¿No funciona la cámara? Toca *"Escribe el código"* e ingresa el código `GI:…` que aparece bajo el QR.
+3. La laptop mostrará un **check verde ✓ con la imagen de tu celular**.
+4. En la laptop: **elige la carpeta** donde se guardarán tus fotos (¡necesitas espacio libre suficiente!).
+5. Pulsa **Conectar Google Fotos**, inicia sesión en la ventana de Chrome que se abre.
+6. Pulsa **Empezar migración** (en la laptop o desde el celular). Puedes **pausar** y **continuar** cuando quieras.
+
+> 💡 La primera vez, Windows puede preguntar si permites que el programa use la red: elige **Redes privadas → Permitir**.
+> En el celular, acepta *"Ignorar optimización de batería"* para que siga funcionando bloqueado.
+
+### Modos de borrado en Google Fotos
+
+- **Enviar a la papelera** (recomendado): recuperable durante 60 días desde Google Fotos.
+- **Borrar de forma permanente**: libera espacio al instante. Requiere enseñarle al programa una vez (Ajustes → *Aprender*). Pide confirmación porque no se puede deshacer.
+
+En ambos modos, **ninguna foto se borra sin antes verificar** que la copia local está completa (tamaño exacto informado por Google + firma de formato válida + huella SHA-256 tras moverla a su carpeta).
+
+## Seguridad y privacidad
+
+- Tus fotos viajan **solo dentro de tu Wi-Fi**, directo del celular a la laptop. No hay servidores intermedios.
+- El código QR contiene un **token aleatorio**: ningún otro dispositivo de la red puede enviar ni pedir nada sin él. *Desvincular* genera uno nuevo.
+- **El programa nunca ve tu contraseña de Google**: inicias sesión tú en una ventana normal de Chrome con un perfil propio de Galería Infinite.
+- Los nombres de archivo se limpian para que nada pueda escribirse fuera de la carpeta destino.
+
+## Estructura del proyecto
+
+```
+packages/gi_core/   Núcleo compartido (Dart): protocolo Wi-Fi, verificación, registro de avance, motor de migración
+windows_app/        Programa de Windows (Flutter): QR, estado del celular, Google Fotos vía Chrome DevTools, instalador
+android_app/        App Android (fork de Aves, sabor "libre") + pantalla Sincronizar con PC + servicio en primer plano
+branding/           Generador del logo
+```
+
+## Compilar
+
+Requisitos: Flutter 3.50, Android SDK 36/37 + NDK 28, Visual Studio Build Tools (C++), y en Windows el **Modo de desarrollador** activado.
+
+```powershell
+# Núcleo + pruebas
+cd packages/gi_core; dart test
+# Windows (.exe + instalador)
+cd windows_app; flutter test; flutter build windows --release
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\galeria_infinite.iss
+# Android (APK)
+cd android_app; flutter build apk --flavor libre -t lib/main_libre.dart --release --split-per-abi
+```
+
+## Pruebas
+
+- **gi_core:** 47 pruebas (QR, verificación, carpetas, registro tras corte de luz, motor de migración con nube simulada: pausa/reanudar, sesión expirada, sin espacio, archivos corruptos que **nunca** se borran, 300 fotos de estrés, servidor Wi-Fi con autenticación y subidas simultáneas).
+- **Windows:** 13 pruebas de interfaz botón por botón + 9 pruebas de Google Fotos (incluye Chrome real por DevTools).
+- **Android:** 7 pruebas de la pantalla de sincronización botón por botón + prueba real en emulador Android 14 (emparejar, mover fotos, borrado verificado y funcionamiento con la pantalla bloqueada).
+
+## Proyectos en los que se basa
+
+- [Aves](https://github.com/deckerst/aves) — galería Android (BSD-3-Clause). Galería Infinite es un fork con marca y funciones nuevas.
+- [Google-Photos-Toolkit](https://github.com/xob0t/Google-Photos-Toolkit) — documentación práctica de las llamadas internas de la web de Google Fotos.
+- Ideas de [LocalSend](https://github.com/localsend/localsend) y [Syncthing](https://github.com/syncthing/syncthing) para el emparejamiento local, y de [gphotos-sync](https://github.com/gilesknap/gphotos-sync) / [GooglePhotosTakeoutHelper](https://github.com/TheLastGimbus/GooglePhotosTakeoutHelper) (fechas desde el nombre del archivo, organización por año/mes).
+
+**Mejoras respecto a esos proyectos:** Google cerró en 2025 el acceso de la API oficial a la biblioteca completa, por eso `gphotos-sync` y `rclone` dejaron de servir para esto. Galería Infinite trabaja con tu propia sesión web, descarga los **originales**, **verifica antes de borrar**, **retoma** tras interrupciones y une todo con el celular en una sola experiencia visual.
+
+## Aviso
+
+Proyecto independiente, no afiliado a Google. La automatización usa la web de Google Fotos y puede dejar de funcionar si Google la cambia. Úsalo solo con tu propia cuenta y conserva copias de seguridad de lo importante.
+
+## Licencia
+
+- Código nuevo de Galería Infinite: MIT (ver `LICENSE`).
+- `android_app/` deriva de Aves y conserva su licencia **BSD-3-Clause** (ver `android_app/LICENSE`).

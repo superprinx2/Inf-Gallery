@@ -1,0 +1,423 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+
+import 'destination_layout.dart';
+import 'ledger.dart';
+import 'media_verifier.dart';
+import 'pairing.dart';
+
+/// Puertos por defecto.
+const int kDefaultSyncPort = 47810;
+const int kDiscoveryPort = 47811;
+
+/// Información del celular emparejado.
+class DeviceInfo {
+  final String name;
+  final String model;
+  final String manufacturer;
+  final String osVersion;
+
+  const DeviceInfo({required this.name, this.model = '', this.manufacturer = '', this.osVersion = ''});
+
+  Map<String, Object?> toJson() => {'name': name, 'model': model, 'manufacturer': manufacturer, 'osVersion': osVersion};
+
+  static DeviceInfo fromJson(Object? j) {
+    if (j is! Map) return const DeviceInfo(name: 'Celular');
+    String s(Object? v, [String d = '']) => v is String ? (v.length > 80 ? v.substring(0, 80) : v) : d;
+    return DeviceInfo(
+      name: s(j['name'], 'Celular').isEmpty ? 'Celular' : s(j['name'], 'Celular'),
+      model: s(j['model']),
+      manufacturer: s(j['manufacturer']),
+      osVersion: s(j['osVersion']),
+    );
+  }
+}
+
+/// Lo que el programa de Windows debe proveer al servidor.
+abstract class SyncHost {
+  String get pcName;
+  String get token;
+  void onDevicePaired(DeviceInfo device);
+  void onDeviceSeen();
+  Map<String, Object?> statusJson();
+  Future<void> startCloudMigration();
+  Future<void> pauseCloudMigration();
+
+  /// Carpeta y organización para lo que llega desde el celular.
+  DestinationLayout get destination;
+  Ledger? get ledger;
+  void onLocalFileReceived(String name, int size);
+}
+
+/// Servidor HTTP en la red local (Wi-Fi) que corre en la laptop.
+class SyncServer {
+  final SyncHost host;
+  HttpServer? _server;
+  RawDatagramSocket? _discovery;
+  int _activeUploads = 0;
+
+  SyncServer(this.host);
+
+  int? get port => _server?.port;
+  bool get isRunning => _server != null;
+
+  Future<int> start({int port = kDefaultSyncPort, bool discovery = true}) async {
+    if (_server != null) return _server!.port;
+    HttpServer server;
+    try {
+      server = await HttpServer.bind(InternetAddress.anyIPv4, port);
+    } on SocketException {
+      // Puerto ocupado: usar uno libre.
+      server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+    }
+    server.idleTimeout = const Duration(seconds: 120);
+    _server = server;
+    server.listen(_handle, onError: (_) {});
+    if (discovery) {
+      try {
+        final sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, kDiscoveryPort, reuseAddress: true);
+        _discovery = sock;
+        sock.listen((event) {
+          if (event != RawSocketEvent.read) return;
+          final dg = sock.receive();
+          if (dg == null) return;
+          final msg = utf8.decode(dg.data, allowMalformed: true);
+          if (msg == 'GI?${tokenTag(host.token)}') {
+            sock.send(utf8.encode('GI!${_server?.port ?? port}'), dg.address, dg.port);
+          }
+        });
+      } catch (_) {
+        // Sin descubrimiento automático: igual funciona con las IPs del QR.
+      }
+    }
+    return server.port;
+  }
+
+  Future<void> stop() async {
+    _discovery?.close();
+    _discovery = null;
+    await _server?.close(force: true);
+    _server = null;
+  }
+
+  static String tokenTag(String token) => sha256.convert(utf8.encode('gi-discovery:$token')).toString().substring(0, 16);
+
+  Future<void> _json(HttpResponse res, int code, Object body) async {
+    res.statusCode = code;
+    res.headers.contentType = ContentType.json;
+    res.write(jsonEncode(body));
+    await res.close();
+  }
+
+  bool _authorized(HttpRequest req) {
+    final auth = req.headers.value(HttpHeaders.authorizationHeader);
+    if (auth == null) return false;
+    final expected = 'Bearer ${host.token}';
+    if (auth.length != expected.length) return false;
+    var diff = 0;
+    for (var i = 0; i < auth.length; i++) {
+      diff |= auth.codeUnitAt(i) ^ expected.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
+
+  Future<Object?> _readJson(HttpRequest req) async {
+    final body = await utf8.decoder.bind(req).join().timeout(const Duration(seconds: 20));
+    if (body.length > 64 * 1024) throw const FormatException('Cuerpo demasiado grande');
+    if (body.isEmpty) return null;
+    return jsonDecode(body);
+  }
+
+  Future<void> _handle(HttpRequest req) async {
+    final res = req.response;
+    try {
+      final path = req.uri.path;
+      if (path == '/api/info' && req.method == 'GET') {
+        return await _json(res, 200, {'app': PairingInfo.appId, 'name': host.pcName, 'v': PairingInfo.protocolVersion});
+      }
+      if (!path.startsWith('/api/')) return await _json(res, 404, {'error': 'No encontrado'});
+      if (!_authorized(req)) {
+        await req.drain<void>().catchError((_) {});
+        return await _json(res, 401, {'error': 'Código QR inválido o expirado. Vuelve a escanear.'});
+      }
+      host.onDeviceSeen();
+      switch ('${req.method} $path') {
+        case 'POST /api/pair':
+          final device = DeviceInfo.fromJson(await _readJson(req));
+          host.onDevicePaired(device);
+          return await _json(res, 200, {'ok': true, 'pcName': host.pcName});
+        case 'GET /api/status':
+        case 'POST /api/heartbeat':
+          if (req.method == 'POST') await req.drain<void>();
+          return await _json(res, 200, host.statusJson());
+        case 'POST /api/cloud/start':
+          await req.drain<void>();
+          unawaited(host.startCloudMigration());
+          return await _json(res, 200, {'ok': true});
+        case 'POST /api/cloud/pause':
+          await req.drain<void>();
+          await host.pauseCloudMigration();
+          return await _json(res, 200, {'ok': true});
+        case 'GET /api/has':
+          final sha = req.uri.queryParameters['sha256'] ?? '';
+          final rec = host.ledger?.findBySha(sha.toLowerCase());
+          return await _json(res, 200, {'exists': rec != null, 'path': rec?.path});
+        case 'PUT /api/upload':
+          return await _upload(req);
+        default:
+          await req.drain<void>().catchError((_) {});
+          return await _json(res, 404, {'error': 'Ruta desconocida'});
+      }
+    } catch (e) {
+      try {
+        await _json(res, 500, {'error': '$e'});
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _upload(HttpRequest req) async {
+    final res = req.response;
+    final ledger = host.ledger;
+    if (ledger == null) {
+      await req.drain<void>().catchError((_) {});
+      return await _json(res, 409, {'error': 'Elige primero una carpeta destino en el programa de la laptop'});
+    }
+    final rawName = Uri.decodeComponent(req.headers.value('x-gi-name') ?? 'archivo');
+    final size = int.tryParse(req.headers.value('x-gi-size') ?? '');
+    final expectedSha = (req.headers.value('x-gi-sha256') ?? '').toLowerCase();
+    final takenMs = int.tryParse(req.headers.value('x-gi-taken') ?? '');
+    final taken = takenMs != null && takenMs > 0 ? DateTime.fromMillisecondsSinceEpoch(takenMs) : null;
+    if (size == null || size <= 0 || expectedSha.length != 64) {
+      await req.drain<void>().catchError((_) {});
+      return await _json(res, 400, {'error': 'Faltan datos del archivo (tamaño o huella)'});
+    }
+    final existing = ledger.findBySha(expectedSha);
+    if (existing != null && existing.path != null && await File(existing.path!).exists()) {
+      await req.drain<void>().catchError((_) {});
+      return await _json(res, 200, {'ok': true, 'duplicate': true, 'path': existing.path, 'sha256': expectedSha});
+    }
+
+    final dest = host.destination;
+    final tmpDir = Directory('${dest.root}${Platform.pathSeparator}${Ledger.folderName}${Platform.pathSeparator}tmp');
+    await tmpDir.create(recursive: true);
+    final tmp = File('${tmpDir.path}${Platform.pathSeparator}up_${DateTime.now().microsecondsSinceEpoch}_${_activeUploads++}.part');
+    final sink = tmp.openWrite();
+    var received = 0;
+    try {
+      await for (final chunk in req.timeout(const Duration(seconds: 60))) {
+        received += chunk.length;
+        if (received > size) throw const FormatException('Se recibieron más bytes de los anunciados');
+        sink.add(chunk);
+      }
+      await sink.flush();
+      await sink.close();
+      if (received != size) throw FormatException('Transferencia incompleta ($received de $size bytes)');
+      final v = await MediaVerifier.verifyFile(tmp, expectedSize: size, expectedSha256: expectedSha);
+      if (!v.ok) throw FormatException(v.error ?? 'Verificación fallida');
+      final target = await dest.uniqueTarget(DestinationLayout.sanitizeFileName(rawName), taken);
+      try {
+        await tmp.rename(target.path);
+      } on FileSystemException {
+        await tmp.copy(target.path);
+        await tmp.delete();
+      }
+      if (taken != null) {
+        try {
+          await target.setLastModified(taken);
+        } catch (_) {}
+      }
+      final v2 = await MediaVerifier.verifyFile(target, expectedSize: size, expectedSha256: expectedSha);
+      if (!v2.ok) throw FormatException('Verificación final fallida: ${v2.error}');
+      await ledger.record(LedgerRecord(
+        id: 'local:$expectedSha',
+        status: ItemStatus.deleted,
+        time: DateTime.now(),
+        name: rawName,
+        path: target.path,
+        sha256: expectedSha,
+        size: size,
+      ));
+      host.onLocalFileReceived(rawName, size);
+      return await _json(res, 200, {'ok': true, 'path': target.path, 'sha256': expectedSha});
+    } catch (e) {
+      try {
+        await sink.close();
+      } catch (_) {}
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+      return await _json(res, 422, {'ok': false, 'error': '$e'});
+    } finally {
+      _activeUploads--;
+    }
+  }
+}
+
+class SyncException implements Exception {
+  final String message;
+  final int? statusCode;
+  const SyncException(this.message, [this.statusCode]);
+  @override
+  String toString() => message;
+}
+
+/// Cliente que usa el celular para hablar con la laptop.
+class SyncClient {
+  PairingInfo pairing;
+  String? _workingHost;
+  final Duration timeout;
+  final HttpClient _http = HttpClient();
+
+  SyncClient(this.pairing, {this.timeout = const Duration(seconds: 6)}) {
+    _http.connectionTimeout = timeout;
+  }
+
+  String? get currentHost => _workingHost;
+
+  void close() => _http.close(force: true);
+
+  Uri _uri(String host, String path, [Map<String, String>? q]) => Uri(scheme: 'http', host: host, port: pairing.port, path: path, queryParameters: q);
+
+  Future<String> _resolveHost() async {
+    if (_workingHost != null) return _workingHost!;
+    final hosts = [...pairing.hosts];
+    // Probar todas las IPs del QR en paralelo y quedarse con la primera que responda.
+    final completer = Completer<String>();
+    var failures = 0;
+    for (final h in hosts) {
+      () async {
+        try {
+          final req = await _http.getUrl(_uri(h, '/api/info')).timeout(timeout);
+          final res = await req.close().timeout(timeout);
+          final body = await utf8.decoder.bind(res).join().timeout(timeout);
+          final j = jsonDecode(body);
+          if (res.statusCode == 200 && j is Map && j['app'] == PairingInfo.appId) {
+            if (!completer.isCompleted) completer.complete(h);
+            return;
+          }
+        } catch (_) {}
+        failures++;
+        if (failures == hosts.length && !completer.isCompleted) {
+          completer.completeError(const SyncException('No se encuentra la laptop en la red Wi-Fi'));
+        }
+      }();
+    }
+    try {
+      _workingHost = await completer.future;
+    } on SyncException {
+      final found = await discover(pairing.token, timeout: const Duration(seconds: 3));
+      if (found == null) rethrow;
+      pairing = PairingInfo(pcName: pairing.pcName, hosts: [found.$1, ...pairing.hosts.where((h) => h != found.$1)], port: found.$2, token: pairing.token);
+      _workingHost = found.$1;
+    }
+    return _workingHost!;
+  }
+
+  void forgetHost() => _workingHost = null;
+
+  Future<Map<String, Object?>> _call(String method, String path, {Object? body, Map<String, String>? query, Duration? overrideTimeout}) async {
+    final t = overrideTimeout ?? timeout;
+    final host = await _resolveHost();
+    try {
+      final req = await _http.openUrl(method, _uri(host, path, query)).timeout(t);
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${pairing.token}');
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode(body));
+      }
+      final res = await req.close().timeout(t);
+      final text = await utf8.decoder.bind(res).join().timeout(t);
+      final j = text.isEmpty ? <String, Object?>{} : jsonDecode(text);
+      final map = j is Map ? j.cast<String, Object?>() : <String, Object?>{};
+      if (res.statusCode >= 400) {
+        throw SyncException(map['error'] as String? ?? 'Error ${res.statusCode}', res.statusCode);
+      }
+      return map;
+    } on SyncException {
+      rethrow;
+    } catch (e) {
+      _workingHost = null;
+      throw SyncException('Se perdió la conexión con la laptop ($e)');
+    }
+  }
+
+  Future<Map<String, Object?>> pair(DeviceInfo device) => _call('POST', '/api/pair', body: device.toJson());
+  Future<Map<String, Object?>> status() => _call('GET', '/api/status');
+  Future<void> startCloud() => _call('POST', '/api/cloud/start');
+  Future<void> pauseCloud() => _call('POST', '/api/cloud/pause');
+
+  Future<bool> has(String sha256) async {
+    final r = await _call('GET', '/api/has', query: {'sha256': sha256});
+    return r['exists'] == true;
+  }
+
+  /// Sube un archivo y devuelve la respuesta del servidor solo si la laptop
+  /// confirmó que lo guardó y verificó (misma huella SHA-256).
+  Future<Map<String, Object?>> upload(File file, {required String name, required String sha256, DateTime? taken, void Function(int sent, int total)? onProgress}) async {
+    final host = await _resolveHost();
+    final size = await file.length();
+    try {
+      final req = await _http.openUrl('PUT', _uri(host, '/api/upload')).timeout(timeout);
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${pairing.token}');
+      req.headers.set('x-gi-name', Uri.encodeComponent(name));
+      req.headers.set('x-gi-size', '$size');
+      req.headers.set('x-gi-sha256', sha256);
+      if (taken != null) req.headers.set('x-gi-taken', '${taken.millisecondsSinceEpoch}');
+      req.contentLength = size;
+      var sent = 0;
+      await req.addStream(file.openRead().map((chunk) {
+        sent += chunk.length;
+        onProgress?.call(sent, size);
+        return chunk;
+      }));
+      final res = await req.close().timeout(const Duration(minutes: 5));
+      final text = await utf8.decoder.bind(res).join();
+      final j = jsonDecode(text);
+      final map = j is Map ? j.cast<String, Object?>() : <String, Object?>{};
+      if (res.statusCode != 200 || map['ok'] != true || map['sha256'] != sha256) {
+        throw SyncException(map['error'] as String? ?? 'La laptop no confirmó el archivo', res.statusCode);
+      }
+      return map;
+    } on SyncException {
+      rethrow;
+    } catch (e) {
+      _workingHost = null;
+      throw SyncException('Falló el envío de $name ($e)');
+    }
+  }
+
+  static Future<String> sha256OfFile(File file) async => (await sha256.bind(file.openRead()).first).toString();
+
+  /// Busca la laptop por difusión UDP en la red local (si cambió su IP).
+  static Future<(String, int)?> discover(String token, {Duration timeout = const Duration(seconds: 3)}) async {
+    RawDatagramSocket? sock;
+    try {
+      sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      sock.broadcastEnabled = true;
+      final completer = Completer<(String, int)?>();
+      sock.listen((e) {
+        if (e != RawSocketEvent.read) return;
+        final dg = sock!.receive();
+        if (dg == null) return;
+        final msg = utf8.decode(dg.data, allowMalformed: true);
+        if (msg.startsWith('GI!')) {
+          final port = int.tryParse(msg.substring(3));
+          if (port != null && !completer.isCompleted) completer.complete((dg.address.address, port));
+        }
+      });
+      final payload = utf8.encode('GI?${SyncServer.tokenTag(token)}');
+      for (var i = 0; i < 3 && !completer.isCompleted; i++) {
+        sock.send(payload, InternetAddress('255.255.255.255'), kDiscoveryPort);
+        await Future.any([completer.future, Future.delayed(const Duration(milliseconds: 700))]);
+      }
+      return await completer.future.timeout(timeout, onTimeout: () => null);
+    } catch (_) {
+      return null;
+    } finally {
+      sock?.close();
+    }
+  }
+}
