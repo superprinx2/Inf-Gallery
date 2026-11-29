@@ -10,6 +10,7 @@ import '../google/google_photos_source.dart';
 import '../services/app_controller.dart';
 import '../services/system_info.dart';
 import 'phone_status.dart';
+import 'gallery_page.dart';
 import 'settings_dialog.dart';
 import 'update_dialogs.dart';
 import '../services/update_controller.dart';
@@ -96,6 +97,14 @@ class _TopBar extends StatelessWidget {
               ],
             ),
           ),
+          FilledButton.icon(
+            key: const Key('btnOpenGallery'),
+            onPressed: () => openGallery(context, controller),
+            style: FilledButton.styleFrom(backgroundColor: GiColors.violet, foregroundColor: Colors.white),
+            icon: const Icon(Icons.photo_library_rounded),
+            label: const Text('Ver mis fotos'),
+          ),
+          const SizedBox(width: 8),
           IconButton(
             key: const Key('btnSettings'),
             tooltip: 'Ajustes',
@@ -334,6 +343,13 @@ class _MigrationColumn extends StatelessWidget {
                   icon: const Icon(Icons.create_new_folder_rounded),
                   label: Text(c.hasDestination ? 'Cambiar carpeta' : 'Elegir carpeta'),
                 ),
+                if (c.hasDestination)
+                  OutlinedButton.icon(
+                    key: const Key('btnOpenGallery2'),
+                    onPressed: () => openGallery(context, c),
+                    icon: const Icon(Icons.photo_library_rounded),
+                    label: const Text('Ver mis fotos'),
+                  ),
                 if (c.hasDestination)
                   OutlinedButton.icon(
                     key: const Key('btnOpenFolder'),

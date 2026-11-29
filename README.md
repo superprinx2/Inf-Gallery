@@ -20,6 +20,7 @@
 | 🔁 **Celular → laptop** | Mueve las fotos y videos guardados en el celular a la laptop. Cada archivo se borra del celular **solo cuando la laptop confirma que lo recibió idéntico** (misma huella SHA-256). Opción de mover automáticamente cada foto nueva. |
 | 🔒 **Sigue con el celular bloqueado** | Servicio en primer plano con notificación fija: la sincronización solo se detiene cuando tú la detienes o cierras la app. |
 | ⏯️ **Retoma donde quedó** | Todo el avance se guarda en un registro (`.galeria-infinite/progreso.jsonl` dentro de la carpeta destino). Si se corta la luz, el internet o cierras el programa, al volver continúa sin repetir nada. |
+| 🖥️ **Visor de fotos en la laptop** | Botón *Ver mis fotos*: línea de tiempo por mes con miniaturas, álbumes por carpeta, búsqueda y visor a pantalla completa con zoom y flechas (← →). Abre videos con tu reproductor. |
 | 🔄 **Fotos nuevas automáticas** | Mientras la laptop esté encendida, cada 10 minutos revisa Google Fotos y trae lo nuevo a tu carpeta. Así nunca pierdes una foto, aunque se pierda el celular. |
 | 🖼️ **Ver las fotos de tu PC desde el celular** | La laptop sirve tu biblioteca por Wi-Fi: miniaturas, fotos a pantalla completa con zoom y videos. Lo que ves queda en la caché del celular para verlo aunque la laptop esté apagada. |
 | 🗂️ **Tres modos** | Enviar a la papelera, borrar de forma permanente, o **solo copiar** (conservar también en Google Fotos). |
@@ -48,12 +49,12 @@
 ## Descargas
 
 En [Releases](https://github.com/superprinx2/Inf-Gallery/releases/latest):
-- `InfGallery-Setup-1.1.0.exe` — instalador para Windows 10/11.
-- `InfGallery-1.1.0-android-arm64.apk` — la mayoría de celulares. (`-armv7` para celulares antiguos.)
+- `InfGallery-Setup-1.2.0.exe` — instalador para Windows 10/11.
+- `InfGallery-1.2.0-android-arm64.apk` — la mayoría de celulares. (`-armv7` para celulares antiguos.)
 
 ## Cómo usarlo
 
-1. **En la laptop:** instala y abre *Inf Gallery* (`InfGallery-Setup-1.1.0.exe`). Verás un **código QR**.
+1. **En la laptop:** instala y abre *Inf Gallery* (`InfGallery-Setup-1.2.0.exe`). Verás un **código QR**.
 2. **En el celular:** instala la APK, abre el menú ☰ → **Sincronizar con PC** → **Escanear código QR**.
    - ¿No funciona la cámara? Toca *"Escribe el código"* e ingresa el código `GI:…` que aparece bajo el QR.
 3. La laptop mostrará un **check verde ✓ con la imagen de tu celular**.
@@ -104,7 +105,7 @@ cd android_app; flutter build apk --flavor libre -t lib/main_libre.dart --releas
 ## Pruebas
 
 - **gi_core:** 73 pruebas (incluye vigilancia de fotos nuevas, modo solo copiar, biblioteca con miniaturas y video por rangos, actualizaciones verificadas) (QR, verificación, carpetas, registro tras corte de luz, motor de migración con nube simulada: pausa/reanudar, sesión expirada, sin espacio, archivos corruptos que **nunca** se borran, 300 fotos de estrés, servidor Wi-Fi con autenticación y subidas simultáneas).
-- **Windows:** 32 pruebas (interfaz botón por botón, Google Fotos con Chrome real por DevTools, actualizaciones) + prueba real del instalador: instalar, actualizar de 1.0 a 1.1 con reapertura automática y desinstalar.
+- **Windows:** 40 pruebas (interfaz botón por botón, Google Fotos con Chrome real por DevTools, actualizaciones) + prueba real del instalador: instalar, actualizar de 1.0 a 1.1 con reapertura automática y desinstalar.
 - **Android:** 11 pruebas (sincronización y Fotos en mi PC con y sin conexión) + prueba real en emulador Android 14 (emparejar, mover fotos, borrado verificado y funcionamiento con la pantalla bloqueada).
 
 ## Proyectos en los que se basa
