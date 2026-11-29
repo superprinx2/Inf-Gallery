@@ -53,7 +53,17 @@ class AppController extends ChangeNotifier implements SyncHost {
     this.watchInterval = const Duration(minutes: 10),
     this.autoStartReader,
     this.autoStartWriter,
+    this.firewallChecker,
+    this.firewallFixer,
   });
+
+  /// Revisa / arregla la regla del Firewall de Windows (inyectable en pruebas).
+  final Future<bool> Function()? firewallChecker;
+  final Future<bool> Function()? firewallFixer;
+
+  /// false si el Firewall podría estar bloqueando al celular.
+  bool firewallOk = true;
+  bool fixingFirewall = false;
 
   /// Cada cuánto se revisa Google Fotos en busca de fotos nuevas.
   final Duration watchInterval;
@@ -151,6 +161,11 @@ class AppController extends ChangeNotifier implements SyncHost {
       await _openDestination(dest);
     }
     await _startServer();
+    if (firewallChecker != null) {
+      try {
+        firewallOk = await firewallChecker!();
+      } catch (_) {}
+    }
     _ticker = Timer.periodic(const Duration(seconds: 3), (_) => _tick());
     initialized = true;
     _notify();
@@ -233,6 +248,20 @@ class AppController extends ChangeNotifier implements SyncHost {
       _library?.invalidate();
     } finally {
       _watchRunning = false;
+      _notify();
+    }
+  }
+
+  /// Botón "Permitir conexión del celular".
+  Future<void> fixFirewall() async {
+    if (firewallFixer == null || fixingFirewall) return;
+    fixingFirewall = true;
+    _notify();
+    try {
+      firewallOk = await firewallFixer!();
+    } catch (_) {
+    } finally {
+      fixingFirewall = false;
       _notify();
     }
   }

@@ -33,6 +33,7 @@ class SyncServiceHandler(private val context: Context) : MethodChannel.MethodCal
                         val intent = Intent(context, SyncForegroundService::class.java)
                             .setAction(SyncForegroundService.ACTION_UPDATE)
                             .putExtra(SyncForegroundService.EXTRA_TEXT, call.argument<String>("text"))
+                            .putExtra(SyncForegroundService.EXTRA_TITLE, call.argument<String>("title"))
                         context.startService(intent)
                     }
                     result.success(SyncForegroundService.running)

@@ -90,6 +90,16 @@ void main() {
     await t.pump(const Duration(milliseconds: 200));
   }
 
+  /// Cierra la confirmación "¡Sincronizado!" si está abierta.
+  Future<void> dismissSynced(WidgetTester t) async {
+    await waitUntil(t, () => find.byKey(const Key('syncedDialog')).evaluate().isNotEmpty, max: 100);
+    if (find.byKey(const Key('btnSyncedOk')).evaluate().isNotEmpty) {
+      expect(find.text('¡Sincronizado!'), findsOneWidget);
+      await t.tap(find.byKey(const Key('btnSyncedOk')));
+      await waitUntil(t, () => false, max: 5);
+    }
+  }
+
   Future<void> boot(WidgetTester t) async {
     HttpOverrides.global = null;
     SharedPreferences.setMockInitialValues({});
@@ -169,8 +179,9 @@ void main() {
     nextScan = qr();
     await t.tap(find.byKey(const Key('btnScan')));
     await waitUntil(t, () => SyncController.instance.state == LinkState.connected && SyncController.instance.pcStatus.isNotEmpty);
+    await dismissSynced(t);
     expect(pc.paired, isNotNull);
-    expect(find.text('Conectado a Laptop de prueba'), findsOneWidget);
+    expect(find.text('Sincronizado con Laptop de prueba'), findsOneWidget);
     expect(find.text('Lista para empezar'), findsOneWidget);
 
     // Iniciar migración desde el celular
@@ -224,6 +235,7 @@ void main() {
     nextScan = qr();
     await t.tap(find.byKey(const Key('btnScan')));
     await waitUntil(t, () => SyncController.instance.pcStatus.isNotEmpty);
+    await dismissSynced(t);
     expect(find.textContaining('elige la carpeta'), findsOneWidget);
     expect(find.textContaining('Conectar Google Fotos'), findsOneWidget);
     await reveal(t, 'btnStartCloud');
@@ -238,6 +250,7 @@ void main() {
     nextScan = qr();
     await t.tap(find.byKey(const Key('btnScan')));
     await waitUntil(t, () => SyncController.instance.state == LinkState.connected);
+    await dismissSynced(t);
     await real(t, () => server.stop());
     for (var i = 0; i < 20; i++) {
       await waitUntil(t, () => SyncController.instance.state == LinkState.offline, max: 75);
@@ -251,7 +264,7 @@ void main() {
       await server.start(port: port, discovery: false);
     });
     await waitUntil(t, () => SyncController.instance.state == LinkState.connected, max: 1500);
-    expect(find.text('Conectado a Laptop de prueba'), findsOneWidget);
+    expect(find.text('Sincronizado con Laptop de prueba'), findsOneWidget);
     await shutdown(t);
   });
 }

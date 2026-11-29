@@ -23,6 +23,7 @@ import androidx.core.app.ServiceCompat
  */
 class SyncForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
+    private var title: String = DEFAULT_TITLE
     private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -36,6 +37,7 @@ class SyncForegroundService : Service() {
             }
             ACTION_UPDATE -> {
                 val text = intent.getStringExtra(EXTRA_TEXT) ?: DEFAULT_TEXT
+                intent.getStringExtra(EXTRA_TITLE)?.let { title = it }
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 nm.notify(NOTIFICATION_ID, buildNotification(text))
                 return START_NOT_STICKY
@@ -98,7 +100,7 @@ class SyncForegroundService : Service() {
         val stopPi = PendingIntent.getService(this, 1, Intent(this, SyncForegroundService::class.java).setAction(ACTION_STOP), piFlags)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Inf Gallery · Sincronizando con tu PC")
+            .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOngoing(true)
@@ -128,6 +130,8 @@ class SyncForegroundService : Service() {
         const val ACTION_STOP = "galeria_infinite.STOP_SYNC"
         const val ACTION_UPDATE = "galeria_infinite.UPDATE_SYNC"
         const val EXTRA_TEXT = "text"
+        const val EXTRA_TITLE = "title"
+        const val DEFAULT_TITLE = "Inf Gallery · Conectando con tu PC…"
         const val DEFAULT_TEXT = "Conectado. Puedes bloquear el celular."
 
         @Volatile

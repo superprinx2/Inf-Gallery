@@ -546,4 +546,36 @@ void main() {
     expect(lib['total'], 3);
     await shutdown(tester);
   });
+
+  testWidgets('Firewall: aviso y botón "Permitir conexión del celular"', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    var fixed = false;
+    await tester.runAsync(() async {
+      tmp = await Directory.systemTemp.createTemp('gi_fw');
+      google = FakeGoogle();
+      settings = MemorySettings();
+      controller = AppController(
+        settings: settings,
+        google: google,
+        enableDiscovery: false,
+        preferredPort: 0,
+        firewallChecker: () async => fixed,
+        firewallFixer: () async {
+          fixed = true;
+          return true;
+        },
+      );
+      await controller.init();
+    });
+    await tester.pumpWidget(GaleriaInfiniteApp(controller: controller, pickFolder: () async => null, openFolder: (_) async {}));
+    await tester.pump();
+    expect(find.byKey(const Key('firewallBanner')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('btnFixFirewall')));
+    await settle(tester);
+    expect(fixed, isTrue);
+    expect(find.byKey(const Key('firewallBanner')), findsNothing);
+    await shutdown(tester);
+  });
 }

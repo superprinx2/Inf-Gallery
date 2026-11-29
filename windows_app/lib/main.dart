@@ -9,10 +9,33 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'google/google_photos_source.dart';
 import 'services/app_controller.dart';
 import 'services/desktop_shell.dart';
+import 'services/firewall_helper.dart';
 import 'services/update_controller.dart';
 import 'ui/update_dialogs.dart';
 import 'ui/home_page.dart';
 import 'ui/theme.dart';
+
+/// Si el archivo de ajustes está dañado (p. ej. por un corte de luz), lo aparta
+/// y arranca con ajustes nuevos en vez de quedarse congelado.
+Future<SharedPreferences> _loadPrefsSafely() async {
+  // El plugin no informa el error de un archivo dañado (se queda esperando),
+  // así que se valida antes de cargarlo.
+  final appData = Platform.environment['APPDATA'];
+  if (appData != null) {
+    final f = File('$appData/com.galeriainfinite/galeria_infinite_pc/shared_preferences.json');
+    try {
+      if (await f.exists()) {
+        final decoded = jsonDecode(await f.readAsString());
+        if (decoded is! Map) throw const FormatException('no es un objeto');
+      }
+    } catch (_) {
+      try {
+        await f.rename('${f.path}.danado-${DateTime.now().millisecondsSinceEpoch}');
+      } catch (_) {}
+    }
+  }
+  return SharedPreferences.getInstance();
+}
 
 class PrefsSettings implements SettingsStore {
   final SharedPreferences prefs;
@@ -39,7 +62,7 @@ Future<void> main(List<String> args) async {
 
   await shell.init(startHidden: args.contains('--minimized'), iconPath: 'assets/app_icon.ico');
 
-  final prefs = await SharedPreferences.getInstance();
+  final prefs = await _loadPrefsSafely();
   final settings = PrefsSettings(prefs);
   LearnedAction? learned;
   try {
@@ -51,6 +74,8 @@ Future<void> main(List<String> args) async {
     google: GooglePhotosConnector(learnedPurge: learned),
     autoStartReader: DesktopShell.isAutoStartEnabled,
     autoStartWriter: DesktopShell.setAutoStart,
+    firewallChecker: FirewallHelper.hasRule,
+    firewallFixer: FirewallHelper.addRule,
   );
   unawaited(controller.init());
 

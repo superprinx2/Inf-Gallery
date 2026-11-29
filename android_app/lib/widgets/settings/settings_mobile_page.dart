@@ -1,3 +1,4 @@
+import 'package:aves/sync/gi_updates.dart';
 import 'package:aves/model/settings/enums/accessibility_animations.dart';
 import 'package:aves/model/settings/settings.dart';
 import 'package:aves/theme/icons.dart';
@@ -73,7 +74,11 @@ class _SettingsMobilePageState extends State<SettingsMobilePage> with FeedbackMi
           bottom: false,
           child: AnimationLimiter(
             child: SettingsListView(
-              children: SettingsPage.sections.map((v) => v.build(context, _expandedNotifier)).toList(),
+              children: [
+                // Inf Gallery: actualizaciones desde GitHub, lo primero en Ajustes.
+                const Padding(padding: EdgeInsets.fromLTRB(8, 8, 8, 4), child: GiUpdateTile(key: Key('settingsUpdateTile'))),
+                ...SettingsPage.sections.map((v) => v.build(context, _expandedNotifier)),
+              ],
             ),
           ),
         ),

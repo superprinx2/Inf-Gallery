@@ -198,15 +198,17 @@ class GiUpdateTile extends StatelessWidget {
         return Card(
           child: ListTile(
             leading: const Icon(Icons.system_update_alt_rounded),
-            title: Text('Inf Gallery ${u.current}'),
+            title: Text('Actualizaciones · Inf Gallery ${u.current}'),
             subtitle: Text(status, key: const Key('giUpdateStatus')),
             trailing: u.state == GiUpdateState.downloading
                 ? SizedBox(width: 32, height: 32, child: CircularProgressIndicator(value: u.progress))
-                : TextButton(
-                    key: const Key('giBtnCheckUpdates'),
-                    onPressed: u.state == GiUpdateState.checking ? null : () => u.checkNow(context),
-                    child: const Text('Buscar'),
-                  ),
+                : u.state == GiUpdateState.available
+                    ? FilledButton(key: const Key('giBtnTileUpdate'), onPressed: () => u.updateNow(context), child: const Text('Actualizar'))
+                    : TextButton(
+                        key: const Key('giBtnCheckUpdates'),
+                        onPressed: u.state == GiUpdateState.checking ? null : () => u.checkNow(context),
+                        child: const Text('Buscar'),
+                      ),
           ),
         );
       },

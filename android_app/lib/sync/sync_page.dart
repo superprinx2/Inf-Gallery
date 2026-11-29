@@ -26,6 +26,23 @@ class GiColors {
   );
 }
 
+/// Confirmación grande y clara de que el celular quedó sincronizado con la PC.
+Future<void> showSyncedDialog(BuildContext context, String pcName) => showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('syncedDialog'),
+        icon: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: const BoxDecoration(color: GiColors.green, shape: BoxShape.circle),
+          child: const Icon(Icons.check_rounded, color: Colors.white, size: 44),
+        ),
+        title: const Text('¡Sincronizado!'),
+        content: Text('Tu celular quedó conectado con $pcName.\n\nEn la laptop verás un check verde con la imagen de tu celular. '
+            'La conexión sigue activa aunque bloquees el celular.'),
+        actions: [FilledButton(key: const Key('btnSyncedOk'), onPressed: () => Navigator.pop(ctx), child: const Text('¡Listo!'))],
+      ),
+    );
+
 String formatBytes(num b) {
   if (b < 1024) return '${b.toInt()} B';
   const u = ['KB', 'MB', 'GB', 'TB'];
@@ -56,6 +73,13 @@ class _GiSyncPageState extends State<GiSyncPage> {
   SyncController get c => widget.controller ?? SyncController.instance;
   bool _batteryOk = true;
   bool _manageMediaOk = true;
+  StreamSubscription<LocalMoveProgress>? _doneSub;
+
+  @override
+  void dispose() {
+    _doneSub?.cancel();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -67,6 +91,16 @@ class _GiSyncPageState extends State<GiSyncPage> {
       if (c.pairing != null && !c.isActive) c.start();
     }));
     _checkPermissions();
+    _doneSub = c.localDone.listen((l) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        key: const Key('localDoneSnack'),
+        backgroundColor: l.failed == 0 ? GiColors.green : GiColors.amber,
+        content: Text(l.failed == 0
+            ? '✓ Sincronizado: ${l.done} foto(s) ya están en tu PC y se liberaron del celular'
+            : '${l.done} foto(s) pasadas; ${l.failed} con error (se reintentarán)'),
+      ));
+    });
   }
 
   Future<void> _checkPermissions() async {
@@ -134,8 +168,8 @@ class _GiSyncPageState extends State<GiSyncPage> {
         );
       }
     } else {
-      _snack('¡Conectado con ${c.pcName}!');
       await _checkPermissions();
+      if (mounted) await showSyncedDialog(context, c.pcName);
     }
   }
 
@@ -395,7 +429,7 @@ class _LinkCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = controller;
     final (title, color, icon) = switch (c.state) {
-      LinkState.connected => ('Conectado a ${c.pcName}', GiColors.green, Icons.check_circle_rounded),
+      LinkState.connected => ('Sincronizado con ${c.pcName}', GiColors.green, Icons.check_circle_rounded),
       LinkState.connecting => ('Conectando…', GiColors.cyan, Icons.sync_rounded),
       LinkState.offline => ('Buscando a ${c.pcName}…', GiColors.amber, Icons.wifi_find_rounded),
       LinkState.unpaired => ('Sin vincular', Colors.grey, Icons.link_off_rounded),

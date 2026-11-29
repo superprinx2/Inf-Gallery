@@ -14,7 +14,7 @@ class SyncNative {
   static const _ch = MethodChannel('galeria_infinite/sync_service');
 
   static Future<void> start(String text) => _ch.invokeMethod('start', {'text': text}).catchError((_) => null);
-  static Future<void> update(String text) => _ch.invokeMethod('update', {'text': text}).catchError((_) => null);
+  static Future<void> update(String text, {String? title}) => _ch.invokeMethod('update', {'text': text, 'title': title}).catchError((_) => null);
   static Future<void> stop() => _ch.invokeMethod('stop').catchError((_) => null);
   static Future<bool> isRunning() async => (await _ch.invokeMethod<bool>('isRunning').catchError((_) => false)) ?? false;
   static Future<bool> wasStoppedByUser() async => (await _ch.invokeMethod<bool>('wasStoppedByUser').catchError((_) => false)) ?? false;
@@ -214,7 +214,7 @@ class SyncController extends ChangeNotifier {
       state = LinkState.connected;
       lastError = null;
       notifyListeners();
-      await SyncNative.update(_notificationText());
+      await SyncNative.update(_notificationText(), title: _notificationTitle());
       if (wasOffline || autoMove) unawaited(_maybeAutoMove());
     } on SyncException catch (e) {
       _failures++;
@@ -222,11 +222,17 @@ class SyncController extends ChangeNotifier {
         state = LinkState.offline;
         lastError = e.message;
         notifyListeners();
-        await SyncNative.update('Buscando tu laptop en el Wi-Fi…');
+        await SyncNative.update('Abre Inf Gallery en la laptop y únete al mismo Wi-Fi', title: 'Inf Gallery · Buscando tu PC…');
       }
     } finally {
       _busyHeartbeat = false;
     }
+  }
+
+  String _notificationTitle() {
+    if (local.running) return 'Inf Gallery · Pasando fotos a tu PC…';
+    if (cloudProgress.state == EngineState.running) return 'Inf Gallery · Migrando Google Fotos…';
+    return 'Inf Gallery · Sincronizado con tu PC ✓';
   }
 
   String _notificationText() {
@@ -234,8 +240,17 @@ class SyncController extends ChangeNotifier {
     final parts = <String>['Conectado a $pcName'];
     if (p.state == EngineState.running) parts.add('Google Fotos: ${p.migrated} fotos migradas');
     if (local.running) parts.add('Celular: ${local.done}/${local.total}');
+    if (!local.running && p.state != EngineState.running) parts.add('Todo al día');
+    if (lastLocalSummary != null && !local.running) parts.add(lastLocalSummary!);
     return parts.join(' · ');
   }
+
+  /// Resumen del último envío del celular (para la confirmación).
+  String? lastLocalSummary;
+
+  /// Se completa cada vez que termina un envío del celular (para mostrar la confirmación).
+  final StreamController<LocalMoveProgress> _localDone = StreamController.broadcast();
+  Stream<LocalMoveProgress> get localDone => _localDone.stream;
 
   Future<String?> startCloud() async {
     try {
@@ -327,7 +342,10 @@ class SyncController extends ChangeNotifier {
     }
     if (deleteAfter && toDelete.isNotEmpty) await _deleteLocal(toDelete);
     local = local.copyWith(running: false, current: null);
+    lastLocalSummary = local.failed == 0 ? '✓ ${local.done} fotos pasadas a la PC' : '${local.done} pasadas, ${local.failed} con error';
     notifyListeners();
+    _localDone.add(local);
+    unawaited(SyncNative.update(_notificationText(), title: _notificationTitle()));
   }
 
   void cancelLocal() => _cancelLocal = true;

@@ -157,6 +157,36 @@ class _PairingColumn extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           PhoneStatus(device: controller.pairedDevice, connected: connected),
+          if (!controller.firewallOk && !connected) ...[
+            const SizedBox(height: 12),
+            Container(
+              key: const Key('firewallBanner'),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: GiColors.amber.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: GiColors.amber.withValues(alpha: 0.5)),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Row(children: [
+                  Icon(Icons.shield_rounded, color: GiColors.amber, size: 20),
+                  SizedBox(width: 8),
+                  Expanded(child: Text('¿El celular se queda en "Conectando…"?', style: TextStyle(fontWeight: FontWeight.w700))),
+                ]),
+                const SizedBox(height: 4),
+                const Text('El Firewall de Windows puede estar bloqueándolo. Permite la conexión (Windows te pedirá confirmar).',
+                    style: TextStyle(color: GiColors.textDim, fontSize: 12.5)),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  key: const Key('btnFixFirewall'),
+                  onPressed: controller.fixingFirewall ? null : controller.fixFirewall,
+                  style: FilledButton.styleFrom(backgroundColor: GiColors.amber, foregroundColor: Colors.black),
+                  icon: controller.fixingFirewall ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.verified_user_rounded),
+                  label: const Text('Permitir conexión del celular'),
+                ),
+              ]),
+            ),
+          ],
           const SizedBox(height: 14),
           _HelpSteps(lines: const [
             'Instala la app Inf Gallery en tu celular.',
