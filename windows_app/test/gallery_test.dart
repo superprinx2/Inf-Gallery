@@ -222,4 +222,17 @@ void main() {
     });
     await shutdown(t);
   });
+
+  testWidgets('filtro por ubicación: "Google Fotos" abre Mis fotos de Google', (t) async {
+    await boot(t);
+    await t.tap(find.byKey(const Key('btnOpenGallery')));
+    await settle(t);
+    await t.tap(find.text('Google Fotos'));
+    await settle(t);
+    expect(find.text('Mis fotos de Google'), findsOneWidget);
+    await t.tap(find.byKey(const Key('btnCloudBack')));
+    await settle(t);
+    expect(find.text('Mis fotos'), findsOneWidget);
+    await shutdown(t);
+  });
 }

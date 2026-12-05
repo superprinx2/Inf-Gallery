@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:aves/sync/google_photos_page.dart';
+import 'package:aves/sync/source_switcher.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:aves/sync/sync_page.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -116,7 +117,6 @@ void main() {
     await waitUntil(t, () => pc.migratedIds.isNotEmpty);
     expect(pc.migratedIds, ['g2', 'g3']);
     // Migrar todo (confirma) → la laptop recibe la orden
-    await SyncController.instance.load();
     await t.runAsync(() => SyncController.instance.start());
     await waitUntil(t, () => SyncController.instance.pcStatus.isNotEmpty);
     await t.tap(find.byKey(const Key('btnGMigrateAll')));
@@ -151,6 +151,43 @@ void main() {
     expect(SyncController.instance.state, LinkState.needsRescan);
     expect(find.text('El código de la laptop cambió'), findsOneWidget);
     expect(find.byKey(const Key('btnRescanBig')), findsOneWidget);
+    await shutdown(t);
+  });
+
+  testWidgets('sin laptop vinculada: explica que el Gmail se conecta en la laptop y ofrece vincular', (t) async {
+    await boot(t, () => GiGooglePhotosPage(controller: SyncController.instance));
+    await t.pumpWidget(const SizedBox());
+    // Dejar terminar la búsqueda de la laptop que inició la primera pantalla.
+    for (var i = 0; i < 12; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await t.pump(const Duration(seconds: 1));
+    }
+    await t.runAsync(() => SyncController.instance.forget());
+    await t.pumpWidget(MaterialApp(home: GiGooglePhotosPage(controller: SyncController.instance)));
+    await waitUntil(t, () => find.byKey(const Key('gNotPaired')).evaluate().isNotEmpty);
+    expect(find.text('Ver tus fotos de Google'), findsOneWidget);
+    expect(find.textContaining('Gmail se conecta en el programa'), findsOneWidget);
+    expect(find.byKey(const Key('btnGOpenWeb')), findsOneWidget);
+    expect(find.byKey(const Key('btnGMigrateAll')), findsNothing, reason: 'sin laptop no hay acciones de migración');
+    await t.tap(find.byKey(const Key('btnGPair')));
+    await waitUntil(t, () => find.text('Sincronizar con PC').evaluate().isNotEmpty);
+    expect(find.text('Conecta con tu laptop'), findsOneWidget);
+    await shutdown(t);
+  });
+
+  testWidgets('filtro Celular / Google Fotos / Mi PC', (t) async {
+    await boot(t, () => const Scaffold(body: Center(child: GiSourceSwitcher())));
+    expect(find.text('Celular'), findsOneWidget);
+    expect(find.text('Google Fotos'), findsOneWidget);
+    expect(find.text('Mi PC'), findsOneWidget);
+    await t.tap(find.byKey(const Key('source_google')));
+    await waitUntil(t, () => find.text('Mis fotos de Google').evaluate().isNotEmpty);
+    expect(find.text('Mis fotos de Google'), findsOneWidget);
+    await t.pageBack();
+    await waitUntil(t, () => find.byKey(const Key('giSourceSwitcher')).evaluate().isNotEmpty);
+    await t.tap(find.byKey(const Key('source_pc')));
+    await waitUntil(t, () => find.text('Fotos en mi PC').evaluate().isNotEmpty);
+    expect(find.text('Fotos en mi PC'), findsOneWidget);
     await shutdown(t);
   });
 }

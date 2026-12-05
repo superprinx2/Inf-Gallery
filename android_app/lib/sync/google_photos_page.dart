@@ -3,7 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:aves/sync/sync_controller.dart';
-import 'package:aves/sync/sync_page.dart' show GiColors;
+import 'package:aves/sync/sync_page.dart' show GiColors, GiSyncPage;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:gi_core/gi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -49,7 +50,7 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
     final client = c.client;
     if (_loading || _end) return;
     if (client == null) {
-      setState(() => _error = 'Primero vincula tu laptop en "Sincronizar con PC".');
+      setState(() {});
       return;
     }
     setState(() {
@@ -143,7 +144,7 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
               IconButton(key: const Key('btnGReload'), tooltip: 'Actualizar', onPressed: _loading ? null : _reload, icon: const Icon(Icons.refresh_rounded)),
             ],
           ),
-          bottomNavigationBar: SafeArea(
+          bottomNavigationBar: c.pairing == null ? null : SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
               child: _selected.isNotEmpty
@@ -204,7 +205,59 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
     );
   }
 
+  Future<void> _openGooglePhotosApp() async {
+    // Abre Google Fotos en el navegador / app de Google: ahí inicias sesión con tu Gmail.
+    await launchUrl(Uri.parse('https://photos.google.com/'), mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _pairLaptop() async {
+    await Navigator.of(context).push(MaterialPageRoute(settings: const RouteSettings(name: GiSyncPage.routeName), builder: (_) => GiSyncPage(controller: c)));
+    if (!mounted) return;
+    if (c.pairing != null) await _reload();
+  }
+
+  /// Guía cuando el celular aún no está vinculado con la laptop.
+  Widget _notPaired() {
+    return ListView(
+      key: const Key('gNotPaired'),
+      padding: const EdgeInsets.all(20),
+      children: [
+        const SizedBox(height: 12),
+        const Icon(Icons.cloud_sync_rounded, size: 64, color: GiColors.violet),
+        const SizedBox(height: 14),
+        const Text('Ver tus fotos de Google', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 10),
+        const Text(
+          'Tu cuenta de Gmail se conecta en el programa Inf Gallery de tu laptop (pulsa "Conectar Google Fotos" allí e inicia sesión). '
+          'Google no permite iniciar sesión dentro de otras apps del celular, por seguridad. '
+          'Cuando tu celular esté vinculado con la laptop, aquí verás toda tu galería de Google Fotos y podrás migrarla.',
+          textAlign: TextAlign.center,
+          style: TextStyle(height: 1.4),
+        ),
+        const SizedBox(height: 22),
+        FilledButton.icon(
+          key: const Key('btnGPair'),
+          onPressed: _pairLaptop,
+          style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: GiColors.violet),
+          icon: const Icon(Icons.qr_code_scanner_rounded),
+          label: const Text('Vincular con mi laptop'),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          key: const Key('btnGOpenWeb'),
+          onPressed: _openGooglePhotosApp,
+          style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+          icon: const Icon(Icons.open_in_new_rounded),
+          label: const Text('Abrir Google Fotos en el celular'),
+        ),
+        const SizedBox(height: 8),
+        const Text('Ahí puedes entrar con tu Gmail y ver tus fotos en línea.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
+      ],
+    );
+  }
+
   Widget _body() {
+    if (c.pairing == null) return _notPaired();
     if (_items.isEmpty && _loading) return const Center(child: CircularProgressIndicator());
     if (_items.isEmpty && _error != null) {
       return Center(
@@ -215,7 +268,15 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
             const SizedBox(height: 12),
             Text(_error!, key: const Key('gError'), textAlign: TextAlign.center),
             const SizedBox(height: 12),
-            OutlinedButton(onPressed: _reload, child: const Text('Reintentar')),
+            Wrap(alignment: WrapAlignment.center, spacing: 10, runSpacing: 8, children: [
+              OutlinedButton(key: const Key('btnGRetry'), onPressed: _reload, child: const Text('Reintentar')),
+              OutlinedButton.icon(
+                key: const Key('btnGOpenWeb2'),
+                onPressed: _openGooglePhotosApp,
+                icon: const Icon(Icons.open_in_new_rounded),
+                label: const Text('Abrir Google Fotos'),
+              ),
+            ]),
           ]),
         ),
       );

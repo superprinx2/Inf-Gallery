@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../services/app_controller.dart';
 import '../services/system_info.dart';
+import 'cloud_page.dart';
 import 'theme.dart';
 
 /// Abre un archivo con el programa predeterminado de Windows.
@@ -155,9 +156,17 @@ class _GalleryPageState extends State<GalleryPage> {
                       segments: const [
                         ButtonSegment(value: 0, icon: Icon(Icons.photo_library_rounded), label: Text('Fotos')),
                         ButtonSegment(value: 1, icon: Icon(Icons.collections_bookmark_rounded), label: Text('Álbumes')),
+                        ButtonSegment(value: 2, icon: Icon(Icons.cloud_rounded), label: Text('Google Fotos')),
                       ],
                       selected: {_tab},
-                      onSelectionChanged: (s) => setState(() => _tab = s.first),
+                      onSelectionChanged: (s) {
+                        if (s.first == 2) {
+                          // Filtro por ubicación: ver lo que está en Google Fotos
+                          Navigator.of(context).push(MaterialPageRoute(builder: (_) => GooglePhotosPage(controller: widget.controller)));
+                          return;
+                        }
+                        setState(() => _tab = s.first);
+                      },
                     ),
                   const SizedBox(width: 8),
                   IconButton(key: const Key('btnGalleryRefresh'), tooltip: 'Actualizar', onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh_rounded)),
