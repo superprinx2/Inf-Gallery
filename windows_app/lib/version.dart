@@ -1,2 +1,2 @@
 /// Versión del programa (se compara con la última versión publicada en GitHub).
-const String kAppVersion = '1.2.0';
+const String kAppVersion = '1.3.0';

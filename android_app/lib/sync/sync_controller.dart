@@ -30,7 +30,7 @@ class SyncNative {
   static Future<String?> deviceName() => _ch.invokeMethod<String>('deviceName').catchError((_) => null);
 }
 
-enum LinkState { unpaired, connecting, connected, offline }
+enum LinkState { unpaired, connecting, connected, offline, needsRescan }
 
 /// Estado de la transferencia de fotos del celular a la laptop.
 class LocalMoveProgress {
@@ -84,6 +84,10 @@ class SyncController extends ChangeNotifier {
   final Set<String> _sentKeys = {};
 
   bool get isActive => _heartbeat != null;
+
+  /// Desde cuándo no encontramos la laptop (para mostrar ayuda).
+  DateTime? offlineSince;
+  bool get offlineForAWhile => state == LinkState.offline && offlineSince != null && DateTime.now().difference(offlineSince!) > const Duration(seconds: 25);
 
   /// Cliente hacia la laptop (null si no está vinculada).
   SyncClient? get client {
@@ -217,8 +221,19 @@ class SyncController extends ChangeNotifier {
       await SyncNative.update(_notificationText(), title: _notificationTitle());
       if (wasOffline || autoMove) unawaited(_maybeAutoMove());
     } on SyncException catch (e) {
+      if (e.statusCode == 401) {
+        // La laptop ya no reconoce este código (se reinstaló o se desvinculó): no tiene sentido
+        // seguir "cargando"; hay que volver a escanear el QR.
+        state = LinkState.needsRescan;
+        lastError = e.message;
+        offlineSince = null;
+        notifyListeners();
+        await SyncNative.update('Toca para abrir y vuelve a escanear el QR de la laptop', title: 'Inf Gallery · El código de tu PC cambió');
+        return;
+      }
       _failures++;
       if (_failures >= 2) {
+        if (state != LinkState.offline) offlineSince = DateTime.now();
         state = LinkState.offline;
         lastError = e.message;
         notifyListeners();

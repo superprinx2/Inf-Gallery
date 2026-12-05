@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:aves/model/source/collection_source.dart';
 import 'package:aves/sync/gi_updates.dart';
+import 'package:aves/sync/google_photos_page.dart';
 import 'package:aves/sync/pc_photos_page.dart';
 import 'package:aves/sync/scan_page.dart';
 import 'package:aves/sync/sync_controller.dart';
@@ -249,6 +250,24 @@ class _GiSyncPageState extends State<GiSyncPage> {
                     )),
                   ),
                 ),
+                const SizedBox(height: 12),
+                Card(
+                  child: ListTile(
+                    key: const Key('btnOpenGooglePhotos'),
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: GiColors.violet, borderRadius: BorderRadius.circular(12)),
+                      child: const Icon(Icons.cloud_rounded, color: Colors.white),
+                    ),
+                    title: const Text('Mis fotos de Google', style: TextStyle(fontWeight: FontWeight.w800)),
+                    subtitle: const Text('Mira tus fotos de Google Fotos, elige cuáles pasar a la laptop o migra todo.'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      settings: const RouteSettings(name: GiGooglePhotosPage.routeName),
+                      builder: (_) => GiGooglePhotosPage(controller: c),
+                    )),
+                  ),
+                ),
                 const SizedBox(height: 16),
                 _CloudCard(controller: c, onError: (m) => _snack(m, error: true)),
                 const SizedBox(height: 16),
@@ -433,6 +452,7 @@ class _LinkCard extends StatelessWidget {
       LinkState.connecting => ('Conectando…', GiColors.cyan, Icons.sync_rounded),
       LinkState.offline => ('Buscando a ${c.pcName}…', GiColors.amber, Icons.wifi_find_rounded),
       LinkState.unpaired => ('Sin vincular', Colors.grey, Icons.link_off_rounded),
+      LinkState.needsRescan => ('El código de la laptop cambió', GiColors.red, Icons.qr_code_2_rounded),
     };
     return Card(
       child: Padding(
@@ -452,7 +472,35 @@ class _LinkCard extends StatelessWidget {
                 : (c.lastError ?? 'Asegúrate de que la laptop tenga el programa abierto y esté en el mismo Wi-Fi.'),
             style: const TextStyle(height: 1.35),
           ),
-          if (c.state != LinkState.connected) ...[
+          if (c.state == LinkState.needsRescan) ...[
+            const SizedBox(height: 12),
+            const Text('La laptop ya no reconoce este celular (por ejemplo, se reinstaló el programa o se desvinculó). '
+                'Escanea otra vez el QR que aparece en el programa y listo.'),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              key: const Key('btnRescanBig'),
+              onPressed: onScan,
+              style: FilledButton.styleFrom(backgroundColor: GiColors.red, padding: const EdgeInsets.symmetric(vertical: 14)),
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: const Text('Escanear de nuevo'),
+            ),
+          ] else if (c.state != LinkState.connected) ...[
+            if (c.offlineForAWhile) ...[
+              const SizedBox(height: 12),
+              Container(
+                key: const Key('offlineTips'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: GiColors.amber.withValues(alpha: .1), borderRadius: BorderRadius.circular(12)),
+                child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('¿No conecta? Revisa:', style: TextStyle(fontWeight: FontWeight.w800)),
+                  SizedBox(height: 6),
+                  Text('1. El programa Inf Gallery está abierto en la laptop (o en la bandeja, junto al reloj).'),
+                  Text('2. El celular y la laptop están en la MISMA red Wi-Fi (no datos móviles).'),
+                  Text('3. En la laptop, si aparece el aviso del Firewall, pulsa "Permitir conexión del celular".'),
+                  Text('4. Algunas redes de invitados o de oficina bloquean la conexión entre equipos: prueba con la red de tu casa.'),
+                ]),
+              ),
+            ],
             const SizedBox(height: 10),
             Align(
               alignment: Alignment.centerLeft,

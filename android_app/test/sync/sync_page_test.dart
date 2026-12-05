@@ -28,6 +28,19 @@ class FakePc implements SyncHost {
   ThumbnailService? thumbnails;
 
   @override
+  Future<Map<String, Object?>> cloudList(String? cursor) async => cloudPages[cursor] ?? {'items': [], 'next': null, 'state': googleState};
+  @override
+  Future<List<int>?> cloudThumb(String id) async => cloudThumbs[id];
+  @override
+  Future<String?> migrateSelected(List<String> ids) async {
+    migratedIds.addAll(ids);
+    return null;
+  }
+  final Map<String?, Map<String, Object?>> cloudPages = {};
+  final Map<String, List<int>> cloudThumbs = {};
+  final List<String> migratedIds = [];
+
+  @override
   void onDevicePaired(DeviceInfo d) => paired = d;
   @override
   void onDeviceSeen() {}

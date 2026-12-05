@@ -14,6 +14,7 @@ import 'package:aves/theme/icons.dart';
 import 'package:aves/theme/styles.dart';
 import 'package:aves/utils/android_file_utils.dart';
 import 'package:aves/utils/file_utils.dart';
+import 'package:aves/sync/google_photos_page.dart';
 import 'package:aves/sync/pc_photos_page.dart';
 import 'package:aves/sync/sync_page.dart';
 import 'package:aves/widgets/about/about_page.dart';
@@ -128,6 +129,15 @@ class _AppDrawerState extends State<AppDrawer> with WidgetsBindingObserver {
         onTap: () {
           Navigator.maybeOf(context)?.pop();
           Navigator.maybeOf(context)?.push(MaterialPageRoute(settings: const RouteSettings(name: GiPcPhotosPage.routeName), builder: (_) => const GiPcPhotosPage()));
+        },
+      ),
+      ListTile(
+        key: const Key('drawer-gi-google-photos'),
+        leading: const Icon(Icons.cloud_outlined),
+        title: const Text('Mis fotos de Google'),
+        onTap: () {
+          Navigator.maybeOf(context)?.pop();
+          Navigator.maybeOf(context)?.push(MaterialPageRoute(settings: const RouteSettings(name: GiGooglePhotosPage.routeName), builder: (_) => const GiGooglePhotosPage()));
         },
       ),
       _buildHomeLink(),
