@@ -30,6 +30,21 @@ class ConsoleHost implements SyncHost {
     stdout.writeln('EMPAREJADO: ${d.name} (${d.manufacturer} ${d.model}, ${d.osVersion})');
   }
 
+
+  @override
+  Future<Map<String, Object?>> cloudList(String? cursor) async => cloudPages[cursor] ?? {'items': [], 'next': null, 'state': 'loggedIn'};
+  @override
+  Future<List<int>?> cloudThumb(String id) async => cloudThumbs[id];
+  @override
+  Future<String?> migrateSelected(List<String> ids) async {
+    migratedIds.addAll(ids);
+    return migrateError;
+  }
+  final Map<String?, Map<String, Object?>> cloudPages = {};
+  final Map<String, List<int>> cloudThumbs = {};
+  final List<String> migratedIds = [];
+  String? migrateError;
+
   @override
   void onDeviceSeen() {}
   @override

@@ -25,6 +25,9 @@ class MemorySettings implements SettingsStore {
 /// Lo que la app necesita de Google Fotos (permite una versión falsa en pruebas).
 abstract class GoogleConnector implements CloudSource, RecentCloudSource {
   Future<void> openBrowser({bool minimized = false});
+
+  /// Bytes JPEG de una miniatura de Google Fotos (con la sesión del usuario).
+  Future<List<int>?> fetchThumb(String url);
   Future<(GoogleConnState, String?)> checkState();
   Future<void> startLearning();
   Future<void> stopLearning();
@@ -108,6 +111,14 @@ class AppController extends ChangeNotifier implements SyncHost {
   LibraryIndex? _library;
   ThumbnailService? _thumbnails;
 
+  // ----- un celular intentó conectarse con un código viejo
+  DateTime? unauthorizedAt;
+  bool get showOldCodeNotice => unauthorizedAt != null && DateTime.now().difference(unauthorizedAt!) < const Duration(minutes: 3) && !isPhoneConnected;
+
+  // ----- "Mis fotos de Google"
+  final Map<String, CloudItem> _cloudItems = {};
+  final Map<String, List<int>> _thumbCache = {};
+
   // ----- recibido del celular
   int localReceived = 0;
   int localBytes = 0;
@@ -175,7 +186,11 @@ class AppController extends ChangeNotifier implements SyncHost {
   Future<void> _startServer() async {
     try {
       ips = await SystemInfo.localIPv4();
-      final server = SyncServer(this);
+      final server = SyncServer(this)
+        ..onUnauthorized = (ip) {
+          unauthorizedAt = DateTime.now();
+          _notify();
+        };
       port = await server.start(port: preferredPort, discovery: enableDiscovery);
       _server = server;
       serverError = ips.isEmpty ? 'No hay conexión de red. Conecta la laptop al Wi-Fi.' : null;
@@ -221,6 +236,10 @@ class AppController extends ChangeNotifier implements SyncHost {
   /// Revisa Google Fotos cada [watchInterval] y trae automáticamente lo nuevo.
   Future<void> _maybeWatch() async {
     if (!autoWatch || isMigrating || _watchRunning || destinationRoot == null) return;
+    // Solo después de que el usuario haya iniciado una migración por su cuenta.
+    if (settings.getString('migrationStarted') != '1') return;
+    // Respetar la pausa del usuario y no reintentar si falta iniciar sesión.
+    if (progress.state == EngineState.paused || progress.state == EngineState.pausing) return;
     if (lastWatch != null && DateTime.now().difference(lastWatch!) < watchInterval) return;
     if (deleteMode == DeleteMode.permanent && google.learnedPurge == null) return;
     if (googleState == GoogleConnState.disconnected && settings.getString('googleEverLoggedIn') == '1') {
@@ -405,6 +424,7 @@ class AppController extends ChangeNotifier implements SyncHost {
       return problem;
     }
     if (isMigrating) return null;
+    await settings.setString('migrationStarted', '1');
     _ensureEngine();
     unawaited(_engine!.start().whenComplete(() {
       _library?.invalidate();
@@ -424,6 +444,8 @@ class AppController extends ChangeNotifier implements SyncHost {
     _engine!.deleteMode = deleteMode;
     _engineSub ??= _engine!.progress.listen((p) {
       progress = p;
+      // Al terminar una migración, la próxima revisión automática será en [watchInterval].
+      if (p.state == EngineState.finished) lastWatch = DateTime.now();
       if (p.state == EngineState.needsLogin) googleState = GoogleConnState.browserOpen;
       _notify();
     });
@@ -495,6 +517,70 @@ class AppController extends ChangeNotifier implements SyncHost {
 
   @override
   Future<void> pauseCloudMigration() => pauseMigration();
+
+  @override
+  Future<Map<String, Object?>> cloudList(String? cursor) async {
+    if (googleState != GoogleConnState.loggedIn) {
+      return {'items': const [], 'next': null, 'state': googleState.name, 'error': 'Primero conecta Google Fotos en la laptop e inicia sesión.'};
+    }
+    try {
+      final page = await google.listPage(cursor);
+      final ledger = _ledger;
+      final items = <Map<String, Object?>>[];
+      for (final it in page.items) {
+        _cloudItems[it.id] = it;
+        final ext = it.thumbUrl ?? '';
+        items.add({
+          'id': it.id,
+          'taken': it.taken?.millisecondsSinceEpoch,
+          'video': ext.contains('video') || ext.contains('=m'),
+          'done': ledger != null && ledger.isFinished('gp:${it.id}'),
+          'owned': it.isOwned,
+        });
+      }
+      return {'items': items, 'next': page.nextCursor, 'state': googleState.name};
+    } on CloudAuthException catch (e) {
+      googleState = GoogleConnState.browserOpen;
+      _notify();
+      return {'items': const [], 'next': null, 'state': googleState.name, 'error': e.message};
+    } catch (e) {
+      return {'items': const [], 'next': null, 'state': googleState.name, 'error': '$e'};
+    }
+  }
+
+  @override
+  Future<List<int>?> cloudThumb(String id) async {
+    final cached = _thumbCache[id];
+    if (cached != null) return cached;
+    final url = _cloudItems[id]?.thumbUrl;
+    if (url == null) return null;
+    try {
+      final bytes = await google.fetchThumb('$url=w320-h320-c');
+      if (bytes != null) {
+        if (_thumbCache.length > 3000) _thumbCache.remove(_thumbCache.keys.first);
+        _thumbCache[id] = bytes;
+      }
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<String?> migrateSelected(List<String> ids) async {
+    final problem = startProblem();
+    if (problem != null) return problem;
+    if (isMigrating) return 'Ya hay una migración en curso. Espera a que termine o páusala.';
+    final items = ids.map((id) => _cloudItems[id] ?? CloudItem(id: id)).where((i) => i.deleteKey != null || deleteMode == DeleteMode.keep).toList();
+    if (items.isEmpty) return 'Vuelve a cargar "Mis fotos de Google" y elige de nuevo.';
+    await settings.setString('migrationStarted', '1');
+    _ensureEngine();
+    unawaited(_engine!.start(only: items).whenComplete(() {
+      _library?.invalidate();
+    }));
+    _notify();
+    return null;
+  }
 
   @override
   Future<void> dispose() async {

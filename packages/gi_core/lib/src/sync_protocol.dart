@@ -55,11 +55,24 @@ abstract class SyncHost {
   /// Biblioteca de la laptop para verla desde el celular (null si no hay carpeta).
   LibraryIndex? get library;
   ThumbnailService? get thumbnails;
+
+  /// "Mis fotos de Google": una página del listado de la nube
+  /// ({items:[{id,taken,video,done}], next, state}).
+  Future<Map<String, Object?>> cloudList(String? cursor);
+
+  /// Miniatura (JPEG) de un elemento de la nube, o null.
+  Future<List<int>?> cloudThumb(String id);
+
+  /// Migra los elementos elegidos. Devuelve un mensaje de error o null.
+  Future<String?> migrateSelected(List<String> ids);
 }
 
 /// Servidor HTTP en la red local (Wi-Fi) que corre en la laptop.
 class SyncServer {
   final SyncHost host;
+
+  /// Se llama cuando un celular usa un código viejo o falso (para avisar en la laptop).
+  void Function(String remoteAddress)? onUnauthorized;
   HttpServer? _server;
   RawDatagramSocket? _discovery;
   int _activeUploads = 0;
@@ -152,7 +165,10 @@ class SyncServer {
       }
       if (!_authorized(req)) {
         await req.drain<void>().catchError((_) {});
-        return await _json(res, 401, {'error': 'Código QR inválido o expirado. Vuelve a escanear.'});
+        try {
+          onUnauthorized?.call(req.connectionInfo?.remoteAddress.address ?? '?');
+        } catch (_) {}
+        return await _json(res, 401, {'error': 'El código de la laptop cambió. Vuelve a escanear el QR que muestra el programa.', 'code': 'rescan'});
       }
       host.onDeviceSeen();
       switch ('${req.method} $path') {
@@ -182,6 +198,22 @@ class SyncServer {
           return await _thumb(req);
         case 'GET /api/file':
           return await _serveFile(req);
+        case 'GET /api/cloud/list':
+          return await _json(res, 200, await host.cloudList(req.uri.queryParameters['cursor']));
+        case 'GET /api/cloud/thumb':
+          final bytes = await host.cloudThumb(req.uri.queryParameters['id'] ?? '');
+          if (bytes == null) return await _json(res, 404, {'error': 'Sin miniatura'});
+          res.headers.contentType = ContentType('image', 'jpeg');
+          res.headers.set(HttpHeaders.cacheControlHeader, 'private, max-age=604800');
+          res.contentLength = bytes.length;
+          res.add(bytes);
+          return await res.close();
+        case 'POST /api/cloud/migrate':
+          final body = await _readJson(req);
+          final ids = body is Map && body['ids'] is List ? (body['ids'] as List).whereType<String>().take(5000).toList() : <String>[];
+          if (ids.isEmpty) return await _json(res, 400, {'error': 'No elegiste fotos'});
+          final err = await host.migrateSelected(ids);
+          return await _json(res, err == null ? 200 : 409, err == null ? {'ok': true, 'count': ids.length} : {'error': err});
         case 'PUT /api/upload':
           return await _upload(req);
         default:
@@ -451,6 +483,12 @@ class SyncClient {
   }
 
   Map<String, String> get authHeaders => {HttpHeaders.authorizationHeader: 'Bearer ${pairing.token}'};
+
+  /// "Mis fotos de Google" (a través de la laptop).
+  Future<Map<String, Object?>> cloudList({String? cursor}) =>
+      _call('GET', '/api/cloud/list', query: {if (cursor != null) 'cursor': cursor}, overrideTimeout: const Duration(seconds: 60));
+
+  Future<void> migrateSelected(List<String> ids) => _call('POST', '/api/cloud/migrate', body: {'ids': ids}, overrideTimeout: const Duration(seconds: 30));
 
   Future<bool> has(String sha256) async {
     final r = await _call('GET', '/api/has', query: {'sha256': sha256});

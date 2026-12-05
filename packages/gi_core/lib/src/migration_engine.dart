@@ -261,11 +261,11 @@ class MigrationEngine {
       );
 
   /// Inicia o reanuda. Si ya está corriendo no hace nada.
-  Future<void> start({bool recentOnly = false}) {
+  Future<void> start({bool recentOnly = false, List<CloudItem>? only}) {
     if (_running != null) return _running!;
     _pauseRequested = false;
     _cancel = CancelToken();
-    final run = _run(recentOnly: recentOnly).whenComplete(() {
+    final run = (only != null ? _runSelected(only) : _run(recentOnly: recentOnly)).whenComplete(() {
       _running = null;
       _cancel = null;
     });
@@ -428,6 +428,41 @@ class MigrationEngine {
     _emit((_) => _with(migrated: _p.migrated + 1));
     return true;
   }
+
+  /// Migra solo los elementos elegidos por el usuario (desde "Mis fotos de Google").
+  Future<void> _runSelected(List<CloudItem> items) async {
+    final pending = items.where((i) => !ledger.isFinished(_ledgerId(i)) && i.isOwned).toList();
+    _addLog('Migrando ${pending.length} foto(s) seleccionada(s) ($_modeLabel)');
+    _emit((_) => _with(state: EngineState.running, message: 'Migrando las fotos seleccionadas…', failed: 0, found: pending.length, alreadyDone: 0));
+    try {
+      await _tmpDir.create(recursive: true);
+      var done = 0;
+      for (final item in await source.resolve(pending)) {
+        if (_pauseRequested) break;
+        final rec = ledger[_ledgerId(item)];
+        if (rec != null && rec.status == ItemStatus.saved) {
+          if (await _retryDelete(rec)) done++;
+          continue;
+        }
+        if (await _processOne(item)) done++;
+      }
+      _emit((_) => _with(
+          state: _pauseRequested ? EngineState.paused : EngineState.finished,
+          message: _pauseRequested ? 'En pausa.' : '¡Listo! $done foto(s) seleccionada(s) ya están en la laptop.',
+          currentName: null,
+          currentThumb: null,
+          currentReceived: 0,
+          currentTotal: null,
+          bytesPerSecond: 0));
+    } on CloudAuthException catch (e) {
+      _emit((_) => _with(state: EngineState.needsLogin, message: e.toString(), bytesPerSecond: 0));
+    } catch (e) {
+      _emit((_) => _with(state: EngineState.error, message: '$e', bytesPerSecond: 0));
+    }
+  }
+
+  /// ¿Ya está en la laptop? (para marcar con ✓ en "Mis fotos de Google").
+  bool isMigrated(String cloudId) => ledger.isFinished('$idPrefix$cloudId');
 
   Future<void> _runRecent() async {
     _emit((_) => _with(state: EngineState.running, message: 'Buscando fotos nuevas…', failed: 0));

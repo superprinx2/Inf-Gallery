@@ -283,6 +283,28 @@ async (rpcid, payloadJson) => {
     return cookies.whereType<Map>().map((c) => '${c['name']}=${c['value']}').join('; ');
   }
 
+  /// Descarga una miniatura usando la sesión del usuario (cookies de Chrome).
+  Future<List<int>?> fetchThumb(String url) async {
+    final uri = Uri.parse(url);
+    final req = await _http.getUrl(uri).timeout(const Duration(seconds: 20));
+    req.headers.set(HttpHeaders.userAgentHeader, _userAgent ?? 'Mozilla/5.0');
+    try {
+      final cookie = await _cookieHeaderFor(url);
+      if (cookie.isNotEmpty) req.headers.set(HttpHeaders.cookieHeader, cookie);
+    } catch (_) {}
+    final res = await req.close().timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200 || !(res.headers.contentType?.primaryType == 'image')) {
+      await res.drain<void>();
+      return null;
+    }
+    final out = <int>[];
+    await for (final chunk in res.timeout(const Duration(seconds: 30))) {
+      out.addAll(chunk);
+      if (out.length > 3 * 1024 * 1024) return null;
+    }
+    return out;
+  }
+
   @override
   Future<void> download(CloudItem item, File target, {void Function(int received, int? total)? onProgress, CancelToken? cancel}) async {
     final url = await originalUrl(item);

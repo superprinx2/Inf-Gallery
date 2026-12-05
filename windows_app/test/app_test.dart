@@ -54,6 +54,13 @@ class FakeGoogle implements GoogleConnector {
   @override
   bool get canDeletePermanently => learnedPurge != null;
   bool lastOpenMinimized = false;
+  final Map<String, List<int>> thumbs = {};
+
+  @override
+  Future<List<int>?> fetchThumb(String url) async {
+    final id = url.split('/').last.split('=').first;
+    return thumbs[id];
+  }
   int recentCalls = 0;
 
   @override
@@ -82,8 +89,13 @@ class FakeGoogle implements GoogleConnector {
   @override
   Future<CloudPage> listPage(String? cursor) async {
     final vis = order.where((id) => !trashed.contains(id)).toList();
-    return CloudPage(vis.take(50).map((id) => CloudItem(id: id, deleteKey: 'k$id')).toList(), null);
+    final start = cursor == null ? 0 : int.parse(cursor);
+    final pageItems = vis.skip(start).take(pageSize).toList();
+    final next = start + pageSize < vis.length ? '${start + pageSize}' : null;
+    return CloudPage(pageItems.map((id) => CloudItem(id: id, deleteKey: 'k$id', thumbUrl: 'https://lh3.test/$id', taken: DateTime(2022, 8, 1))).toList(), next);
   }
+
+  int pageSize = 50;
 
   @override
   Future<List<CloudItem>> resolve(List<CloudItem> items) async => items.map((i) => i.copyWith(fileName: '${i.id}.jpg', size: files[i.id]!.length, taken: DateTime(2022, 8, 1))).toList();
@@ -301,6 +313,8 @@ void main() {
     await tester.tap(find.byKey(const Key('btnStart')));
     await waitUntil(tester, () => google.trashed.length >= 3);
     expect(find.byKey(const Key('btnPause')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('btnPause')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('btnPause')));
     await waitUntil(tester, () => !controller.isMigrating);
     expect(controller.progress.state, EngineState.paused);
@@ -308,6 +322,8 @@ void main() {
     expect(partial, lessThan(30));
     expect(find.text('Continuar migración'), findsOneWidget);
     google.downloadDelay = Duration.zero;
+    await tester.ensureVisible(find.byKey(const Key('btnStart')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('btnStart')));
     await waitUntil(tester, () => controller.progress.state == EngineState.finished);
     if (google.trashed.length != 30) debugPrint(controller.progress.log.join(' | '));

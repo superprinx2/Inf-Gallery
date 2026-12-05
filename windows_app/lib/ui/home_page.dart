@@ -10,6 +10,7 @@ import '../google/google_photos_source.dart';
 import '../services/app_controller.dart';
 import '../services/system_info.dart';
 import 'phone_status.dart';
+import 'cloud_page.dart';
 import 'gallery_page.dart';
 import 'settings_dialog.dart';
 import 'update_dialogs.dart';
@@ -166,6 +167,22 @@ class _PairingColumn extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           PhoneStatus(device: controller.pairedDevice, connected: connected),
+          if (controller.showOldCodeNotice) ...[
+            const SizedBox(height: 12),
+            Container(
+              key: const Key('oldCodeBanner'),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: GiColors.red.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12), border: Border.all(color: GiColors.red.withValues(alpha: 0.5))),
+              child: const Row(children: [
+                Icon(Icons.qr_code_scanner_rounded, color: GiColors.red),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Un celular intentó conectarse con un código viejo. En la app toca "Volver a escanear" y escanea este QR.',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ]),
+            ),
+          ],
           if (!controller.firewallOk && !connected) ...[
             const SizedBox(height: 12),
             Container(
@@ -407,15 +424,21 @@ class _GoogleCard extends StatelessWidget {
             style: TextStyle(color: GiColors.textDim.withValues(alpha: 0.9), fontSize: 12.5, height: 1.35),
           ),
           const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
+          Wrap(spacing: 10, runSpacing: 10, children: [
+            FilledButton.icon(
               key: const Key('btnConnectGoogle'),
               onPressed: c.openingBrowser ? null : c.connectGoogle,
               icon: c.openingBrowser ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.open_in_browser_rounded),
               label: Text(state == GoogleConnState.disconnected ? 'Conectar Google Fotos' : 'Mostrar ventana de Google Fotos'),
             ),
-          ),
+            FilledButton.icon(
+              key: const Key('btnOpenCloud'),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => GooglePhotosPage(controller: c))),
+              style: FilledButton.styleFrom(backgroundColor: GiColors.violet, foregroundColor: Colors.white),
+              icon: const Icon(Icons.photo_library_rounded),
+              label: const Text('Ver mis fotos de Google'),
+            ),
+          ]),
         ],
       ),
     );

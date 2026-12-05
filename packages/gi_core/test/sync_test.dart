@@ -26,6 +26,21 @@ class FakeHost implements SyncHost {
   @override
   ThumbnailService? thumbnails;
 
+
+  @override
+  Future<Map<String, Object?>> cloudList(String? cursor) async => cloudPages[cursor] ?? {'items': [], 'next': null, 'state': 'loggedIn'};
+  @override
+  Future<List<int>?> cloudThumb(String id) async => cloudThumbs[id];
+  @override
+  Future<String?> migrateSelected(List<String> ids) async {
+    migratedIds.addAll(ids);
+    return migrateError;
+  }
+  final Map<String?, Map<String, Object?>> cloudPages = {};
+  final Map<String, List<int>> cloudThumbs = {};
+  final List<String> migratedIds = [];
+  String? migrateError;
+
   @override
   void onDevicePaired(DeviceInfo device) => paired = device;
   @override
