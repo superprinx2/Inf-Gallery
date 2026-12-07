@@ -45,6 +45,7 @@ import deckers.thibault.aves.channel.calls.MetadataEditHandler
 import deckers.thibault.aves.channel.calls.MetadataFetchHandler
 import deckers.thibault.aves.channel.calls.SecurityHandler
 import deckers.thibault.aves.channel.calls.SyncServiceHandler
+import deckers.thibault.aves.channel.calls.GoogleAuthHandler
 import deckers.thibault.aves.channel.calls.StorageHandler
 import deckers.thibault.aves.channel.calls.StoragePermissionHandler
 import deckers.thibault.aves.channel.calls.WallpaperHandler
@@ -175,6 +176,7 @@ open class MainActivity : FlutterFragmentActivity() {
         MethodChannel(messenger, MetadataFetchHandler.CHANNEL).setMethodCallHandler(MetadataFetchHandler(this))
         MethodChannel(messenger, SecurityHandler.CHANNEL).setMethodCallHandler(SecurityHandler(this))
         MethodChannel(messenger, SyncServiceHandler.CHANNEL).setMethodCallHandler(SyncServiceHandler(this))
+        MethodChannel(messenger, GoogleAuthHandler.CHANNEL).setMethodCallHandler(GoogleAuthHandler(this))
         MethodChannel(messenger, StorageHandler.CHANNEL).setMethodCallHandler(StorageHandler(this))
         MethodChannel(messenger, StoragePermissionHandler.CHANNEL).setMethodCallHandler(StoragePermissionHandler(this))
         MethodChannel(messenger, WallpaperHandler.CHANNEL).setMethodCallHandler(WallpaperHandler(this))
@@ -350,6 +352,7 @@ open class MainActivity : FlutterFragmentActivity() {
         logExtras(data, "onActivityResult")
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
+            GoogleAuthHandler.REQUEST_CODE -> GoogleAuthHandler.onActivityResult(this, resultCode, data)
             DOCUMENT_TREE_ACCESS_REQUEST -> onDocumentTreeAccessResult(requestCode, resultCode, data)
             SCOPED_STORAGE_PERMISSION_REQUEST -> onScopedStoragePermissionResult(resultCode)
 

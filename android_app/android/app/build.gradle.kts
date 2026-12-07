@@ -220,6 +220,9 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
 
+    // Inf Gallery: cuenta de Google del celular (selector de cuentas) para el Selector de Google Fotos
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
+
     implementation(libs.androidx.annotation)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.ktx)

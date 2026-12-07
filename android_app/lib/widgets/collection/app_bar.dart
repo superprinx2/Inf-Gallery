@@ -1,3 +1,4 @@
+import 'package:aves/sync/source_switcher.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -391,14 +392,18 @@ class _CollectionAppBarState extends State<CollectionAppBar> with RouteAware, Si
             isVisible: isVisible,
             canApply: canApply,
           )
-        : _buildMobileActions(
-            context: context,
-            appMode: appMode,
-            selection: selection,
-            maxWidth: maxWidth,
-            isVisible: isVisible,
-            canApply: canApply,
-          );
+        : [
+            // Inf Gallery: filtro por ubicación (Celular / Google Fotos / Mi PC)
+            if (appMode.canNavigate && !isSelecting) const GiSourceMenuButton(),
+            ..._buildMobileActions(
+              context: context,
+              appMode: appMode,
+              selection: selection,
+              maxWidth: maxWidth,
+              isVisible: isVisible,
+              canApply: canApply,
+            ),
+          ];
   }
 
   List<Widget> _buildTelevisionActions({

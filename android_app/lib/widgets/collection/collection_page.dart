@@ -1,4 +1,3 @@
-import 'package:aves/sync/source_switcher.dart';
 import 'dart:async';
 
 import 'package:aves/app_mode.dart';
@@ -114,14 +113,6 @@ class _CollectionPageState extends State<CollectionPage> {
                             key: Key('collection-grid'),
                             settingsRouteKey: CollectionPage.routeName,
                           ),
-                          // Inf Gallery: filtro por ubicación del contenido (Celular / Google Fotos / Mi PC)
-                          if (!useTvLayout && context.select<ValueNotifier<AppMode>, bool>((v) => v.value.canNavigate) && !isSelecting)
-                            Positioned(
-                              left: 24,
-                              right: 24,
-                              bottom: 96,
-                              child: const SafeArea(top: false, child: GiSourceSwitcher()),
-                            ),
                         ],
                       ),
                     ),

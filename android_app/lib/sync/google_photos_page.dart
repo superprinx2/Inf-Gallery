@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:aves/sync/google_picker_page.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:aves/sync/sync_page.dart' show GiColors, GiSyncPage;
 import 'package:url_launcher/url_launcher.dart';
@@ -141,6 +142,12 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
           appBar: AppBar(
             title: const Text('Mis fotos de Google'),
             actions: [
+              IconButton(
+                key: const Key('btnGAccount'),
+                tooltip: 'Elegir fotos con mi cuenta de Google del celular',
+                onPressed: _openAccountPicker,
+                icon: const Icon(Icons.account_circle_rounded),
+              ),
               IconButton(key: const Key('btnGReload'), tooltip: 'Actualizar', onPressed: _loading ? null : _reload, icon: const Icon(Icons.refresh_rounded)),
             ],
           ),
@@ -210,6 +217,11 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
     await launchUrl(Uri.parse('https://photos.google.com/'), mode: LaunchMode.externalApplication);
   }
 
+  void _openAccountPicker() => Navigator.of(context).push(MaterialPageRoute(
+        settings: const RouteSettings(name: GiGooglePickerPage.routeName),
+        builder: (_) => GiGooglePickerPage(controller: c),
+      ));
+
   Future<void> _pairLaptop() async {
     await Navigator.of(context).push(MaterialPageRoute(settings: const RouteSettings(name: GiSyncPage.routeName), builder: (_) => GiSyncPage(controller: c)));
     if (!mounted) return;
@@ -235,6 +247,16 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
           style: TextStyle(height: 1.4),
         ),
         const SizedBox(height: 22),
+        FilledButton.icon(
+          key: const Key('btnGUseAccount'),
+          onPressed: _openAccountPicker,
+          style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: GiColors.green),
+          icon: const Icon(Icons.account_circle_rounded),
+          label: const Text('Elegir fotos con mi cuenta de Google'),
+        ),
+        const SizedBox(height: 4),
+        const Text('Usa la cuenta de Gmail de este celular y el selector de Google Fotos.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
+        const SizedBox(height: 14),
         FilledButton.icon(
           key: const Key('btnGPair'),
           onPressed: _pairLaptop,

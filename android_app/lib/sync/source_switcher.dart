@@ -71,3 +71,36 @@ class GiSourceSwitcher extends StatelessWidget {
     );
   }
 }
+
+
+/// Botón de la barra superior de "Colección": filtra por ubicación del contenido.
+class GiSourceMenuButton extends StatelessWidget {
+  const GiSourceMenuButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<GiSource>(
+      key: const Key('giSourceMenu'),
+      tooltip: 'Ubicación de las fotos',
+      icon: const Icon(Icons.cloud_sync_rounded),
+      onSelected: (s) => const GiSourceSwitcher()._go(context, s),
+      itemBuilder: (context) => const [
+        PopupMenuItem(
+          key: Key('menuSourcePhone'),
+          value: GiSource.phone,
+          child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.smartphone_rounded), title: Text('En el celular'), trailing: Icon(Icons.check_rounded)),
+        ),
+        PopupMenuItem(
+          key: Key('menuSourceGoogle'),
+          value: GiSource.google,
+          child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.cloud_rounded), title: Text('En Google Fotos')),
+        ),
+        PopupMenuItem(
+          key: Key('menuSourcePc'),
+          value: GiSource.pc,
+          child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.laptop_windows_rounded), title: Text('En mi PC')),
+        ),
+      ],
+    );
+  }
+}
