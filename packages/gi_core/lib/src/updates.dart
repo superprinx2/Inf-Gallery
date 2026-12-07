@@ -93,9 +93,11 @@ class UpdateException implements Exception {
 class UpdateChecker {
   final String repo;
   final Uri? apiOverride; // para pruebas
+  /// Sitio web de GitHub (para pruebas se apunta a un servidor local).
+  final Uri webBase;
   final HttpClient _http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
 
-  UpdateChecker({this.repo = kUpdateRepo, this.apiOverride});
+  UpdateChecker({this.repo = kUpdateRepo, this.apiOverride, Uri? webBase}) : webBase = webBase ?? Uri.parse('https://github.com');
 
   void close() => _http.close(force: true);
 
@@ -106,20 +108,67 @@ class UpdateChecker {
     final res = await req.close().timeout(const Duration(seconds: 20));
     final body = await utf8.decoder.bind(res).join().timeout(const Duration(seconds: 30));
     if (res.statusCode == 404) throw const UpdateException('No hay versiones publicadas todavía');
-    if (res.statusCode != 200) throw UpdateException('GitHub respondió ${res.statusCode}');
+    if (res.statusCode != 200) throw _HttpStatusException(res.statusCode);
     return body;
   }
 
   /// Última versión publicada (null si no hay o falla la red).
+  ///
+  /// Primero usa la API de GitHub. Si GitHub la limita (403/429: muchas redes
+  /// móviles comparten la misma IP y agotan el cupo de 60 consultas por hora),
+  /// lee la página pública de la versión, que no tiene ese límite.
   Future<ReleaseInfo?> latest() async {
     final uri = apiOverride ?? Uri.parse('https://api.github.com/repos/$repo/releases/latest');
     try {
       return ReleaseInfo.fromGitHubJson(jsonDecode(await _getText(uri)));
+    } on _HttpStatusException catch (e) {
+      try {
+        return await _latestFromWeb();
+      } catch (_) {
+        throw UpdateException('GitHub no respondió (${e.code}). Intenta más tarde.');
+      }
     } on UpdateException {
       rethrow;
     } catch (e) {
-      throw UpdateException('Sin conexión para buscar actualizaciones ($e)');
+      try {
+        return await _latestFromWeb();
+      } catch (_) {
+        throw UpdateException('Sin conexión para buscar actualizaciones ($e)');
+      }
     }
+  }
+
+  /// Versión más reciente leída del sitio web (sin la API): la redirección de
+  /// /releases/latest dice la etiqueta y SHA256SUMS.txt lista los archivos.
+  Future<ReleaseInfo?> _latestFromWeb() async {
+    final req = await _http.getUrl(webBase.resolve('/$repo/releases/latest')).timeout(const Duration(seconds: 20));
+    req.followRedirects = false;
+    req.headers.set(HttpHeaders.userAgentHeader, 'GaleriaInfinite-Updater');
+    final res = await req.close().timeout(const Duration(seconds: 20));
+    await res.drain<void>();
+    final loc = res.headers.value(HttpHeaders.locationHeader);
+    if (loc == null) throw const UpdateException('No hay versiones publicadas todavía');
+    final tag = Uri.parse(loc).pathSegments.where((s) => s.isNotEmpty).lastOrNull;
+    final version = AppVersion.tryParse(tag);
+    if (tag == null || version == null || !loc.contains('/releases/tag/')) {
+      throw const UpdateException('No hay versiones publicadas todavía');
+    }
+    String dl(String name) => webBase.resolve('/$repo/releases/download/$tag/${Uri.encodeComponent(name)}').toString();
+    final sumsName = 'SHA256SUMS.txt';
+    final sums = await _getText(Uri.parse(dl(sumsName)));
+    final assets = <ReleaseAsset>[ReleaseAsset(sumsName, dl(sumsName), 0)];
+    for (final line in const LineSplitter().convert(sums)) {
+      final m = RegExp(r'^[0-9a-fA-F]{64}\s+\*?(.+)$').firstMatch(line.trim());
+      if (m != null) assets.add(ReleaseAsset(m.group(1)!.trim(), dl(m.group(1)!.trim()), 0));
+    }
+    return ReleaseInfo(
+      version: version,
+      tag: tag,
+      title: 'Inf Gallery $version',
+      notes: '',
+      pageUrl: webBase.resolve('/$repo/releases/tag/$tag').toString(),
+      assets: assets,
+    );
   }
 
   /// Hash esperado del archivo según SHA256SUMS.txt (null si no está publicado).
@@ -178,7 +227,8 @@ class UpdateChecker {
       hasher.close();
     }
     try {
-      if (asset.size > 0 && received != asset.size) throw UpdateException('Descarga incompleta ($received de ${asset.size} bytes)');
+      final want = asset.size > 0 ? asset.size : (res.contentLength > 0 ? res.contentLength : 0);
+      if (want > 0 && received != want) throw UpdateException('Descarga incompleta ($received de $want bytes)');
       final got = digestSink.value.toString();
       if (expected != null && got != expected) throw const UpdateException('La huella del archivo no coincide: descarga dañada o alterada');
       if (await target.exists()) await target.delete();
@@ -188,6 +238,11 @@ class UpdateChecker {
       rethrow;
     }
   }
+}
+
+class _HttpStatusException extends UpdateException {
+  final int code;
+  _HttpStatusException(this.code) : super('GitHub respondió $code');
 }
 
 class _DigestSink implements Sink<Digest> {

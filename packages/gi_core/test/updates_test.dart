@@ -80,7 +80,19 @@ void main() {
             req.response.contentLength = data.length;
             req.response.add(data);
           case '/sums':
+          case '/yo/app/releases/download/v1.2.0/SHA256SUMS.txt':
             req.response.write(sumsBody);
+          case '/limited':
+            req.response.statusCode = 403;
+            req.response.write('{"message":"API rate limit exceeded"}');
+          case '/yo/app/releases/latest':
+            req.response.statusCode = 302;
+            req.response.headers.set('location', '$base/yo/app/releases/tag/v1.2.0');
+          case '/yo/app/releases/download/v1.2.0/GaleriaInfinite-1.2.0-android-arm64.apk':
+            final data = List<int>.from(apk);
+            if (tamper) data[100] ^= 0xFF;
+            req.response.contentLength = data.length;
+            req.response.add(data);
           default:
             req.response.statusCode = 404;
         }
@@ -94,7 +106,28 @@ void main() {
       tamper = false;
     });
 
-    UpdateChecker checker() => UpdateChecker(apiOverride: Uri.parse('http://127.0.0.1:${server.port}/latest'));
+    Uri web() => Uri.parse('http://127.0.0.1:${server.port}');
+    UpdateChecker checker() => UpdateChecker(apiOverride: Uri.parse('http://127.0.0.1:${server.port}/latest'), webBase: web());
+
+    test('API limitada por GitHub (403) → usa la página web y verifica la huella', () async {
+      final c = UpdateChecker(repo: 'yo/app', apiOverride: Uri.parse('http://127.0.0.1:${server.port}/limited'), webBase: web());
+      final r = (await c.latest())!;
+      expect(r.version.toString(), '1.2.0');
+      expect(r.tag, 'v1.2.0');
+      final a = r.assetFor('android-arm64')!;
+      expect(a.name, 'GaleriaInfinite-1.2.0-android-arm64.apk');
+      final f = await c.download(r, a, File(p.join(dir.path, 'web.apk')));
+      expect(await f.readAsBytes(), apk);
+      tamper = true;
+      await expectLater(c.download(r, a, File(p.join(dir.path, 'web2.apk'))), throwsA(isA<UpdateException>()));
+      c.close();
+    });
+
+    test('API limitada y sin página web → mensaje claro', () async {
+      final c = UpdateChecker(repo: 'otro/repo', apiOverride: Uri.parse('http://127.0.0.1:${server.port}/limited'), webBase: web());
+      await expectLater(c.latest(), throwsA(isA<UpdateException>().having((e) => e.message, 'message', contains('403'))));
+      c.close();
+    });
 
     test('lee la última versión y elige el archivo correcto', () async {
       final c = checker();
@@ -128,10 +161,10 @@ void main() {
     });
 
     test('sin internet / repo inexistente → error amigable', () async {
-      final c = UpdateChecker(apiOverride: Uri.parse('http://127.0.0.1:1/latest'));
+      final c = UpdateChecker(apiOverride: Uri.parse('http://127.0.0.1:1/latest'), webBase: Uri.parse('http://127.0.0.1:1'));
       await expectLater(c.latest(), throwsA(isA<UpdateException>()));
       c.close();
-      final c2 = UpdateChecker(apiOverride: Uri.parse('http://127.0.0.1:${server.port}/no-existe'));
+      final c2 = UpdateChecker(apiOverride: Uri.parse('http://127.0.0.1:${server.port}/no-existe'), webBase: web());
       await expectLater(c2.latest(), throwsA(isA<UpdateException>()));
       c2.close();
     });

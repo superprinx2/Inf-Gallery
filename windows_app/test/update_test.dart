@@ -63,7 +63,7 @@ void main() {
       updates = UpdateController(
         settings: settings,
         current: const AppVersion(1, 1, 0),
-        checkerFactory: () => UpdateChecker(apiOverride: Uri.parse('http://127.0.0.1:${gh.port}/latest')),
+        checkerFactory: () => UpdateChecker(apiOverride: Uri.parse('http://127.0.0.1:${gh.port}/latest'), webBase: Uri.parse('http://127.0.0.1:${gh.port}')),
         runInstaller: (f) async => installed = f,
       );
     });
@@ -177,7 +177,7 @@ void main() {
     final offline = UpdateController(
       settings: settings,
       current: const AppVersion(1, 1, 0),
-      checkerFactory: () => UpdateChecker(apiOverride: Uri.parse('http://127.0.0.1:1/latest')),
+      checkerFactory: () => UpdateChecker(apiOverride: Uri.parse('http://127.0.0.1:1/latest'), webBase: Uri.parse('http://127.0.0.1:1')),
       runInstaller: (_) async {},
     );
     await run(t, offline.checkOnStartup);
