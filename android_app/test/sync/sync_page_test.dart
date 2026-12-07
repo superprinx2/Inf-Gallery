@@ -27,6 +27,27 @@ class FakePc implements SyncHost {
   @override
   ThumbnailService? thumbnails;
 
+
+  @override
+  Future<String?> cleanupScan() async {
+    cleanupCalls.add('scan');
+    if (cleanupError == null) {
+      cleanup = const CleanupProgress(state: CleanupState.ready, scanned: 10, matched: 3, matchedBytes: 3 << 20, message: '3 fotos ya están en la laptop').toJson();
+    }
+    return cleanupError;
+  }
+  @override
+  Future<String?> cleanupClean() async {
+    cleanupCalls.add('clean');
+    if (cleanupError == null) {
+      cleanup = const CleanupProgress(state: CleanupState.done, scanned: 10, matched: 3, matchedBytes: 3 << 20, deleted: 3, message: 'Listo: 3 fotos liberadas').toJson();
+    }
+    return cleanupError;
+  }
+  Map<String, Object?> cleanup = const CleanupProgress().toJson();
+  final List<String> cleanupCalls = [];
+  String? cleanupError;
+
   @override
   Future<Map<String, Object?>> cloudList(String? cursor) async => cloudPages[cursor] ?? {'items': [], 'next': null, 'state': googleState};
   @override
@@ -65,6 +86,7 @@ class FakePc implements SyncHost {
         'deleteMode': 'trash',
         'google': {'state': googleState, 'account': 'yo@gmail.com'},
         'startProblem': hasDest && googleState == 'loggedIn' ? null : 'Falta configurar la laptop',
+        'cleanup': cleanup,
         'progress': {'state': engineState, 'found': 10, 'migrated': engineState == 'idle' ? 0 : 4, 'alreadyDone': 0, 'failed': 0, 'bytes': 4096},
       };
 }
@@ -278,6 +300,44 @@ void main() {
     });
     await waitUntil(t, () => SyncController.instance.state == LinkState.connected, max: 1500);
     expect(find.text('Sincronizado con Laptop de prueba'), findsOneWidget);
+    await shutdown(t);
+  });
+
+  testWidgets('asistente de limpieza desde el celular: analizar, cancelar y liberar', (t) async {
+    await boot(t);
+    nextScan = qr();
+    await t.tap(find.byKey(const Key('btnScan')));
+    await waitUntil(t, () => SyncController.instance.state == LinkState.connected && SyncController.instance.pcStatus.isNotEmpty);
+    await dismissSynced(t);
+    await reveal(t, 'btnOpenCleanup');
+    await t.tap(find.byKey(const Key('btnOpenCleanup')));
+    await waitUntil(t, () => find.byKey(const Key('btnPhoneCleanupScan')).evaluate().isNotEmpty);
+    expect(find.byKey(const Key('btnPhoneCleanupClean')), findsNothing);
+
+    await t.tap(find.byKey(const Key('btnPhoneCleanupScan')));
+    await waitUntil(t, () => find.byKey(const Key('btnPhoneCleanupClean')).evaluate().isNotEmpty);
+    expect(pc.cleanupCalls, ['scan']);
+    expect(find.text('3 fotos ya están en la laptop'), findsOneWidget);
+    expect(find.text('Liberar 3.0 MB'), findsOneWidget);
+
+    await t.tap(find.byKey(const Key('btnPhoneCleanupClean')));
+    await waitUntil(t, () => find.byKey(const Key('confirmPhoneCleanup')).evaluate().isNotEmpty);
+    await t.tap(find.text('Cancelar'));
+    await waitUntil(t, () => false, max: 5);
+    expect(pc.cleanupCalls, ['scan']);
+
+    await t.tap(find.byKey(const Key('btnPhoneCleanupClean')));
+    await waitUntil(t, () => find.byKey(const Key('btnConfirmPhoneCleanup')).evaluate().isNotEmpty);
+    await t.tap(find.byKey(const Key('btnConfirmPhoneCleanup')));
+    await waitUntil(t, () => find.text('Listo: 3 fotos liberadas').evaluate().isNotEmpty);
+    expect(pc.cleanupCalls, ['scan', 'clean']);
+
+    // Si la laptop no puede, el celular muestra el motivo.
+    pc.cleanupError = 'Primero inicia sesión con Google en la laptop.';
+    await t.tap(find.byKey(const Key('btnPhoneCleanupScan')));
+    await waitUntil(t, () => find.text('Primero inicia sesión con Google en la laptop.').evaluate().isNotEmpty);
+    await t.pageBack();
+    await waitUntil(t, () => false, max: 5);
     await shutdown(t);
   });
 }

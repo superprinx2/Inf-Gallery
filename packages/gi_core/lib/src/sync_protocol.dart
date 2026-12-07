@@ -65,6 +65,10 @@ abstract class SyncHost {
 
   /// Migra los elementos elegidos. Devuelve un mensaje de error o null.
   Future<String?> migrateSelected(List<String> ids);
+
+  /// Asistente de limpieza: analizar (no borra) y liberar espacio. Mensaje de error o null.
+  Future<String?> cleanupScan();
+  Future<String?> cleanupClean();
 }
 
 /// Servidor HTTP en la red local (Wi-Fi) que corre en la laptop.
@@ -214,6 +218,14 @@ class SyncServer {
           if (ids.isEmpty) return await _json(res, 400, {'error': 'No elegiste fotos'});
           final err = await host.migrateSelected(ids);
           return await _json(res, err == null ? 200 : 409, err == null ? {'ok': true, 'count': ids.length} : {'error': err});
+        case 'POST /api/cleanup/scan':
+          await req.drain<void>();
+          final e1 = await host.cleanupScan();
+          return await _json(res, e1 == null ? 200 : 409, e1 == null ? {'ok': true} : {'error': e1});
+        case 'POST /api/cleanup/clean':
+          await req.drain<void>();
+          final e2 = await host.cleanupClean();
+          return await _json(res, e2 == null ? 200 : 409, e2 == null ? {'ok': true} : {'error': e2});
         case 'PUT /api/upload':
           return await _upload(req);
         default:
@@ -487,6 +499,9 @@ class SyncClient {
   /// "Mis fotos de Google" (a través de la laptop).
   Future<Map<String, Object?>> cloudList({String? cursor}) =>
       _call('GET', '/api/cloud/list', query: {if (cursor != null) 'cursor': cursor}, overrideTimeout: const Duration(seconds: 60));
+
+  Future<void> cleanupScan() => _call('POST', '/api/cleanup/scan');
+  Future<void> cleanupClean() => _call('POST', '/api/cleanup/clean');
 
   Future<void> migrateSelected(List<String> ids) => _call('POST', '/api/cloud/migrate', body: {'ids': ids}, overrideTimeout: const Duration(seconds: 30));
 

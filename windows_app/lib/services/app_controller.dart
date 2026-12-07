@@ -28,6 +28,9 @@ abstract class GoogleConnector implements CloudSource, RecentCloudSource {
 
   /// Bytes JPEG de una miniatura de Google Fotos (con la sesión del usuario).
   Future<List<int>?> fetchThumb(String url);
+
+  /// Oculta la ventana de inicio de sesión cuando ya hay sesión.
+  Future<void> minimizeWindow();
   Future<(GoogleConnState, String?)> checkState();
   Future<void> startLearning();
   Future<void> stopLearning();
@@ -114,6 +117,59 @@ class AppController extends ChangeNotifier implements SyncHost {
   // ----- un celular intentó conectarse con un código viejo
   DateTime? unauthorizedAt;
   bool get showOldCodeNotice => unauthorizedAt != null && DateTime.now().difference(unauthorizedAt!) < const Duration(minutes: 3) && !isPhoneConnected;
+
+  // ----- asistente inteligente de limpieza
+  CleanupAssistant? _cleanup;
+  StreamSubscription<CleanupProgress>? _cleanupSub;
+  CleanupProgress cleanupProgress = const CleanupProgress();
+  List<CleanupMatch> get cleanupMatches => _cleanup?.matches ?? const [];
+  bool get isCleaning => _cleanup?.isBusy ?? false;
+
+  CleanupAssistant? _ensureCleanup() {
+    final ledger = _ledger, lib = _library;
+    if (ledger == null || lib == null) return null;
+    _cleanup ??= CleanupAssistant(source: google, ledger: ledger, library: lib, deleteMode: deleteMode);
+    _cleanup!.deleteMode = deleteMode;
+    _cleanupSub ??= _cleanup!.progress.listen((p) {
+      cleanupProgress = p;
+      if (p.state == CleanupState.needsLogin) googleState = GoogleConnState.browserOpen;
+      _notify();
+    });
+    return _cleanup;
+  }
+
+  String? _cleanupProblem() {
+    if (destinationRoot == null) return 'Primero elige la carpeta de tus fotos en la laptop.';
+    if (googleState != GoogleConnState.loggedIn) return 'Primero inicia sesión con Google en la laptop.';
+    if (isMigrating) return 'Espera a que termine la migración en curso.';
+    return null;
+  }
+
+  @override
+  Future<String?> cleanupScan() async {
+    final problem = _cleanupProblem();
+    if (problem != null) return problem;
+    final a = _ensureCleanup();
+    if (a == null || a.isBusy) return a == null ? 'Elige una carpeta primero.' : null;
+    unawaited(a.scan());
+    _notify();
+    return null;
+  }
+
+  @override
+  Future<String?> cleanupClean() async {
+    final problem = _cleanupProblem();
+    if (problem != null) return problem;
+    final a = _ensureCleanup();
+    if (a == null) return 'Elige una carpeta primero.';
+    if (a.isBusy) return null;
+    if (a.matches.isEmpty) return 'Primero analiza: no hay fotos marcadas para liberar.';
+    unawaited(a.clean().whenComplete(() => _library?.invalidate()));
+    _notify();
+    return null;
+  }
+
+  void stopCleanup() => _cleanup?.stop();
 
   // ----- "Mis fotos de Google"
   final Map<String, CloudItem> _cloudItems = {};
@@ -208,6 +264,10 @@ class AppController extends ChangeNotifier implements SyncHost {
     }
   }
 
+  /// Solo para pruebas: ejecuta una revisión periódica ya.
+  @visibleForTesting
+  Future<void> refreshGoogleForTest() => _tick();
+
   bool _ticking = false;
   Future<void> _tick() async {
     if (_ticking || _disposed) return;
@@ -222,6 +282,11 @@ class AppController extends ChangeNotifier implements SyncHost {
           if (state == GoogleConnState.loggedIn) {
             googleError = null;
             await settings.setString('googleEverLoggedIn', '1');
+            // Ya inició sesión: la ventana de Google se oculta y trabaja en segundo plano.
+            if (_hideWindowOnLogin) {
+              _hideWindowOnLogin = false;
+              unawaited(google.minimizeWindow());
+            }
           }
         }
         await _maybeWatch();
@@ -304,6 +369,9 @@ class AppController extends ChangeNotifier implements SyncHost {
   // ------------------------------------------------------------ ajustes
 
   Future<void> _openDestination(String path) async {
+    await _cleanupSub?.cancel();
+    _cleanupSub = null;
+    _cleanup = null;
     await _ledger?.close();
     destinationRoot = path;
     _ledger = await Ledger.open(path);
@@ -355,8 +423,11 @@ class AppController extends ChangeNotifier implements SyncHost {
 
   // ------------------------------------------------------------ Google
 
+  bool _hideWindowOnLogin = false;
+
   Future<void> connectGoogle() async {
     if (openingBrowser) return;
+    _hideWindowOnLogin = googleState != GoogleConnState.loggedIn;
     openingBrowser = true;
     googleError = null;
     _notify();
@@ -365,6 +436,13 @@ class AppController extends ChangeNotifier implements SyncHost {
       final (state, account) = await google.checkState();
       googleState = state == GoogleConnState.disconnected ? GoogleConnState.browserOpen : state;
       googleAccount = account;
+      if (state == GoogleConnState.loggedIn && _hideWindowOnLogin) {
+        // La sesión ya estaba guardada: no hace falta mostrar la ventana de Google.
+        _hideWindowOnLogin = false;
+        googleError = null;
+        await settings.setString('googleEverLoggedIn', '1');
+        unawaited(google.minimizeWindow());
+      }
     } catch (e) {
       googleError = '$e';
     } finally {
@@ -506,6 +584,7 @@ class AppController extends ChangeNotifier implements SyncHost {
         'startProblem': startProblem(),
         'progress': progress.toJson(),
         'autoWatch': autoWatch,
+        'cleanup': cleanupProgress.toJson(),
         'lastWatch': lastWatch?.millisecondsSinceEpoch,
         'local': {'received': localReceived, 'bytes': localBytes, 'last': lastLocalName},
       };

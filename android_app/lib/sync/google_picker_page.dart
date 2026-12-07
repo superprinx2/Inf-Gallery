@@ -203,18 +203,9 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
           const Text(
             '1. Eliges tu cuenta de Gmail del celular.\n'
             '2. Se abre el selector de Google Fotos: marca las fotos y videos que quieras.\n'
-            '3. Inf Gallery descarga los originales y los guarda en tu laptop, verificados.',
+            '3. Inf Gallery descarga los originales y los guarda en tu laptop, verificados. '
+            'Después el asistente de la laptop puede liberar ese espacio en Google Fotos.',
             style: TextStyle(height: 1.5),
-          ),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: GiColors.amber.withValues(alpha: .1), borderRadius: BorderRadius.circular(12)),
-            child: const Text(
-              'Google no permite que las apps borren fotos de Google Fotos. Para liberar espacio en la nube, usa el programa de la laptop '
-              '(Mis fotos de Google → migrar) o bórralas tú en Google Fotos después.',
-              style: TextStyle(fontSize: 13),
-            ),
           ),
           const SizedBox(height: 18),
           if (!paired) ...[

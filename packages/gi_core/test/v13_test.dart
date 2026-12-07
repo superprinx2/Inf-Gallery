@@ -130,5 +130,15 @@ void main() {
       expect(unauthorized.first, '127.0.0.1');
       c.close();
     });
-  });
+  
+    test('asistente de limpieza desde el celular: analizar y liberar', () async {
+      final c = client();
+      await c.cleanupScan();
+      await c.cleanupClean();
+      expect(host.cleanupCalls, ['scan', 'clean']);
+      host.cleanupError = 'Primero conecta Google Fotos';
+      await expectLater(c.cleanupScan(), throwsA(isA<SyncException>().having((e) => e.message, 'm', contains('conecta Google'))));
+      c.close();
+    });
+});
 }

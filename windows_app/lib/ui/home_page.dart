@@ -10,6 +10,7 @@ import '../google/google_photos_source.dart';
 import '../services/app_controller.dart';
 import '../services/system_info.dart';
 import 'phone_status.dart';
+import 'cleanup_page.dart';
 import 'cloud_page.dart';
 import 'gallery_page.dart';
 import 'settings_dialog.dart';
@@ -419,8 +420,8 @@ class _GoogleCard extends StatelessWidget {
           ],
           const SizedBox(height: 12),
           Text(
-            'Se abrirá una ventana de Chrome solo para Inf Gallery. Inicia sesión tú mismo: el programa nunca ve tu contraseña. '
-            'Luego trabaja solo en esa ventana, como si fueras tú.',
+            'Se abre una ventana de inicio de sesión de Google. Entra con tu Gmail (el programa nunca ve tu contraseña). '
+            'Al terminar, la ventana se oculta sola y el programa trabaja en segundo plano.',
             style: TextStyle(color: GiColors.textDim.withValues(alpha: 0.9), fontSize: 12.5, height: 1.35),
           ),
           const SizedBox(height: 12),
@@ -429,7 +430,14 @@ class _GoogleCard extends StatelessWidget {
               key: const Key('btnConnectGoogle'),
               onPressed: c.openingBrowser ? null : c.connectGoogle,
               icon: c.openingBrowser ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.open_in_browser_rounded),
-              label: Text(state == GoogleConnState.disconnected ? 'Conectar Google Fotos' : 'Mostrar ventana de Google Fotos'),
+              label: Text(state == GoogleConnState.loggedIn ? 'Ver ventana de Google' : 'Iniciar sesión con Google'),
+            ),
+            FilledButton.icon(
+              key: const Key('btnOpenCleanup'),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CleanupPage(controller: c))),
+              style: FilledButton.styleFrom(backgroundColor: GiColors.cyan, foregroundColor: Colors.black),
+              icon: const Icon(Icons.auto_awesome_rounded),
+              label: const Text('Asistente de limpieza'),
             ),
             FilledButton.icon(
               key: const Key('btnOpenCloud'),

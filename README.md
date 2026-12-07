@@ -29,6 +29,7 @@
 | 🗂️ **Tres modos** | Enviar a la papelera, borrar de forma permanente, o **solo copiar** (conservar también en Google Fotos). |
 | 🔔 **Actualizaciones desde GitHub** | La app y el programa avisan al abrirse si hay una versión nueva: *Actualizar ahora*, *Recordar mañana* o *Recordar al volver a abrir*. Cada descarga se verifica con SHA-256 antes de instalarse. |
 | 🪟 **Vive en la bandeja** | La X oculta el programa junto al reloj; sigue trabajando. Se cierra solo con clic derecho en su icono → *Finalizar*. Opción de iniciar con Windows. |
+| ✨ **Asistente de limpieza** | En el programa (o desde el celular): revisa toda tu biblioteca de Google Fotos, reconoce lo que **ya está en la laptop** (migrado por Inf Gallery o con el mismo nombre y tamaño exacto), vuelve a verificar cada copia y lo borra de Google Fotos para liberar espacio. *Analizar* nunca borra nada. |
 | 🧠 **Asistente que aprende** | Google no ofrece una forma oficial de borrar definitivamente. Inf Gallery **observa una vez** cómo lo haces tú en la papelera y después lo repite por ti, foto por foto. |
 
 ## Capturas
@@ -62,7 +63,7 @@ En [Releases](https://github.com/superprinx2/Inf-Gallery/releases/latest):
    - ¿No funciona la cámara? Toca *"Escribe el código"* e ingresa el código `GI:…` que aparece bajo el QR.
 3. La laptop mostrará un **check verde ✓ con la imagen de tu celular**.
 4. En la laptop: **elige la carpeta** donde se guardarán tus fotos (¡necesitas espacio libre suficiente!).
-5. Pulsa **Conectar Google Fotos** e inicia sesión con tu Gmail en la ventana de Chrome que se abre (Google no permite iniciar sesión dentro de otras apps, por eso se hace en la laptop).
+5. Pulsa **Iniciar sesión con Google** e inicia sesión con tu Gmail en la ventanita de inicio de sesión que abre el programa (sin barras de navegador). Cuando entras, la ventana **se oculta sola** y el programa trabaja en segundo plano.
 6. Pulsa **Empezar migración** (en la laptop o desde el celular). Puedes **pausar** y **continuar** cuando quieras.
 
 > 💡 La primera vez, Windows puede preguntar si permites que el programa use la red: elige **Redes privadas → Permitir**.
@@ -108,7 +109,7 @@ cd android_app; flutter build apk --flavor libre -t lib/main_libre.dart --releas
 ## Pruebas
 
 - **gi_core:** 79 pruebas (incluye vigilancia de fotos nuevas, modo solo copiar, biblioteca con miniaturas y video por rangos, actualizaciones verificadas) (QR, verificación, carpetas, registro tras corte de luz, motor de migración con nube simulada: pausa/reanudar, sesión expirada, sin espacio, archivos corruptos que **nunca** se borran, 300 fotos de estrés, servidor Wi-Fi con autenticación y subidas simultáneas).
-- **Windows:** 46 pruebas (interfaz botón por botón, Google Fotos con Chrome real por DevTools, actualizaciones) + prueba real del instalador: instalar, actualizar de 1.0 a 1.1 con reapertura automática y desinstalar.
+- **Windows:** 49 pruebas (interfaz botón por botón, Google Fotos con Chrome real por DevTools, actualizaciones) + prueba real del instalador: instalar, actualizar de 1.0 a 1.1 con reapertura automática y desinstalar.
 - **Android:** 17 pruebas (sincronización y Fotos en mi PC con y sin conexión) + prueba real en emulador Android 14 (emparejar, mover fotos, borrado verificado y funcionamiento con la pantalla bloqueada).
 
 ## Proyectos en los que se basa

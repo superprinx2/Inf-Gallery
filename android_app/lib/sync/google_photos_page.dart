@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:aves/sync/cleanup_page.dart';
 import 'package:aves/sync/google_picker_page.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:aves/sync/sync_page.dart' show GiColors, GiSyncPage;
@@ -147,6 +148,15 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
                 tooltip: 'Elegir fotos con mi cuenta de Google del celular',
                 onPressed: _openAccountPicker,
                 icon: const Icon(Icons.account_circle_rounded),
+              ),
+              IconButton(
+                key: const Key('btnGCleanup'),
+                tooltip: 'Asistente de limpieza',
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  settings: const RouteSettings(name: GiCleanupPage.routeName),
+                  builder: (_) => GiCleanupPage(controller: c),
+                )),
+                icon: const Icon(Icons.auto_awesome_rounded),
               ),
               IconButton(key: const Key('btnGReload'), tooltip: 'Actualizar', onPressed: _loading ? null : _reload, icon: const Icon(Icons.refresh_rounded)),
             ],

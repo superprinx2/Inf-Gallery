@@ -68,8 +68,13 @@ class GooglePhotosSource implements CloudSource, RecentCloudSource {
     if (await _browser.isAlive()) {
       // Ya está abierto: traer/abrir pestaña de Google Fotos.
       final ts = await _browser.targets();
-      if (!ts.any((t) => t.type == 'page' && t.url.contains('photos.google.com'))) {
+      final page = ts.where((t) => t.type == 'page' && (t.url.contains('photos.google.com') || t.url.contains('accounts.google.com'))).firstOrNull;
+      if (page == null) {
         await _browser.newTab('https://photos.google.com/');
+      } else if (!minimized) {
+        try {
+          await _browser.setWindowState(page.id, 'normal');
+        } catch (_) {}
       }
       return;
     }
@@ -79,6 +84,15 @@ class GooglePhotosSource implements CloudSource, RecentCloudSource {
       if (await _browser.isAlive()) return;
     }
     throw StateError('Chrome no respondió. Ciérralo por completo e inténtalo de nuevo.');
+  }
+
+  /// Oculta (minimiza) la ventana de Google cuando ya hay sesión: trabaja en segundo plano.
+  Future<void> minimizeWindow() async {
+    try {
+      final ts = await _browser.targets();
+      final page = ts.where((t) => t.type == 'page' && t.url.contains('photos.google.com')).firstOrNull;
+      if (page != null) await _browser.setWindowState(page.id, 'minimized');
+    } catch (_) {}
   }
 
   Future<CdpConnection> _ensurePage() async {

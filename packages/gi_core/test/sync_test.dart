@@ -27,6 +27,20 @@ class FakeHost implements SyncHost {
   ThumbnailService? thumbnails;
 
 
+
+  @override
+  Future<String?> cleanupScan() async {
+    cleanupCalls.add('scan');
+    return cleanupError;
+  }
+  @override
+  Future<String?> cleanupClean() async {
+    cleanupCalls.add('clean');
+    return cleanupError;
+  }
+  final List<String> cleanupCalls = [];
+  String? cleanupError;
+
   @override
   Future<Map<String, Object?>> cloudList(String? cursor) async => cloudPages[cursor] ?? {'items': [], 'next': null, 'state': 'loggedIn'};
   @override

@@ -32,7 +32,7 @@ Para que **Inf Gallery** pueda usar la cuenta de Gmail de tu celular con el **Se
 | *Google no dio permiso (403)* | Paso 4: tu Gmail debe estar en **Usuarios de prueba**. |
 | *Este celular no tiene los servicios de Google necesarios* | El celular no tiene Google Play Services (por ejemplo, algunos Huawei). Usa el programa de la laptop: *Mis fotos de Google*. |
 
-## Limitaciones de Google (no de Inf Gallery)
+## Notas
 
 - El selector oficial permite elegir **hasta 2000 elementos por vez**.
-- Google **no permite a ninguna app borrar** fotos de Google Fotos con esta API. Para liberar espacio en la nube usa el programa de la laptop (*Mis fotos de Google → Migrar*, que trabaja con tu sesión web) o bórralas tú en Google Fotos.
+- Para liberar espacio en Google Fotos, el **asistente de limpieza** del programa de la laptop borra las fotos que ya están guardadas en tu laptop.

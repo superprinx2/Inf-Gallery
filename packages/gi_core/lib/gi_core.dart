@@ -1,6 +1,7 @@
 /// Núcleo compartido entre la app Android y el programa de Windows de Inf Gallery.
 library;
 
+export 'src/cleanup_assistant.dart';
 export 'src/destination_layout.dart';
 export 'src/file_dates.dart';
 export 'src/ledger.dart';

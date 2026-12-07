@@ -56,6 +56,10 @@ class FakeGoogle implements GoogleConnector {
   bool lastOpenMinimized = false;
   final Map<String, List<int>> thumbs = {};
 
+  int minimized = 0;
+  @override
+  Future<void> minimizeWindow() async => minimized++;
+
   @override
   Future<List<int>?> fetchThumb(String url) async {
     final id = url.split('/').last.split('=').first;
@@ -592,6 +596,93 @@ void main() {
     await settle(tester);
     expect(fixed, isTrue);
     expect(find.byKey(const Key('firewallBanner')), findsNothing);
+    await shutdown(tester);
+  });
+
+  testWidgets('La ventana de Google se oculta sola al iniciar sesión', (tester) async {
+    await boot(tester);
+    await tester.tap(find.byKey(const Key('btnConnectGoogle')));
+    await settle(tester);
+    expect(google.minimized, 0, reason: 'mientras no inicia sesión la ventana queda visible');
+    google.state = GoogleConnState.loggedIn;
+    google.account = 'ana@gmail.com';
+    await tester.runAsync(() => controller.refreshGoogleForTest());
+    await settle(tester);
+    expect(google.minimized, 1);
+    expect(find.text('Ver ventana de Google'), findsOneWidget);
+    await shutdown(tester);
+  });
+
+  testWidgets('Asistente de limpieza: analiza, confirma y borra lo que ya está en la laptop', (tester) async {
+    await boot(tester);
+    google.add(6);
+    google.state = GoogleConnState.loggedIn;
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'L'));
+      await controller.connectGoogle();
+      await controller.setDeleteMode(DeleteMode.keep);
+    });
+    await tester.pump();
+    // Primero se copia todo sin borrar (Solo copiar).
+    await tester.tap(find.byKey(const Key('btnStart')));
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
+    expect(google.trashed, isEmpty);
+    // Una foto extra que llegó a la laptop por otro camino (mismo nombre y tamaño).
+    google.add(1);
+    await tester.runAsync(() async {
+      final f = File(p.join(tmp.path, 'L', 'del_celular', 'f6.jpg'));
+      await f.create(recursive: true);
+      await f.writeAsBytes(google.files['f6']!);
+    });
+
+    await tester.ensureVisible(find.byKey(const Key('btnOpenCleanup')));
+    await tester.tap(find.byKey(const Key('btnOpenCleanup')));
+    await pumpFor(tester);
+    expect(find.text('Asistente de limpieza'), findsWidgets);
+    // En "Solo copiar" avisa cómo liberar espacio.
+    expect(find.textContaining('Tienes elegido "Solo copiar"'), findsOneWidget);
+    await tester.runAsync(() => controller.setDeleteMode(DeleteMode.trash));
+    await pumpFor(tester);
+
+    await tester.tap(find.byKey(const Key('btnCleanupScan')));
+    await waitUntil(tester, () => controller.cleanupProgress.state == CleanupState.ready);
+    expect(controller.cleanupProgress.matched, 7);
+    expect(google.trashed, isEmpty, reason: 'analizar nunca borra');
+    expect(find.byKey(const Key('btnCleanupClean')), findsOneWidget);
+
+    // Cancelar no borra nada.
+    await tester.tap(find.byKey(const Key('btnCleanupClean')));
+    await pumpFor(tester);
+    expect(find.byKey(const Key('confirmCleanup')), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await pumpFor(tester);
+    expect(google.trashed, isEmpty);
+
+    await tester.tap(find.byKey(const Key('btnCleanupClean')));
+    await pumpFor(tester);
+    await tester.tap(find.byKey(const Key('btnConfirmCleanup')));
+    await waitUntil(tester, () => controller.cleanupProgress.state == CleanupState.done);
+    expect(google.trashed.length, 7);
+    expect(controller.cleanupProgress.deleted, 7);
+    // Las copias de la laptop siguen intactas.
+    expect(File(p.join(tmp.path, 'L', 'del_celular', 'f6.jpg')).existsSync(), isTrue);
+    await tester.tap(find.byKey(const Key('btnCleanupBack')));
+    await pumpFor(tester);
+    await shutdown(tester);
+  });
+
+  testWidgets('Asistente de limpieza sin carpeta o sin Google explica qué falta', (tester) async {
+    await boot(tester);
+    await tester.ensureVisible(find.byKey(const Key('btnOpenCleanup')));
+    await tester.tap(find.byKey(const Key('btnOpenCleanup')));
+    await pumpFor(tester);
+    await tester.tap(find.byKey(const Key('btnCleanupScan')));
+    await settle(tester);
+    expect(find.textContaining('Primero elige la carpeta'), findsOneWidget);
+    await tester.runAsync(() => controller.chooseDestination(p.join(tmp.path, 'M')));
+    await tester.tap(find.byKey(const Key('btnCleanupScan')));
+    await settle(tester);
+    expect(find.textContaining('inicia sesión con Google'), findsWidgets);
     await shutdown(tester);
   });
 }

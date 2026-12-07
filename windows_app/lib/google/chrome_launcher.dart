@@ -36,7 +36,10 @@ class ChromeLauncher {
   }
 
   /// Lanza el navegador. Devuelve el proceso o lanza [StateError] si no hay navegador.
-  static Future<Process> launch({String url = 'https://photos.google.com/', int port = debugPort, bool minimized = false}) async {
+  /// Pantalla de inicio de sesión de Google que, al terminar, sigue a Google Fotos.
+  static const signInUrl = 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fphotos.google.com%2F';
+
+  static Future<Process> launch({String url = signInUrl, int port = debugPort, bool minimized = false}) async {
     final exe = findBrowser();
     if (exe == null) {
       throw StateError('No se encontró Google Chrome ni Microsoft Edge. Instala Chrome para conectar Google Fotos.');
@@ -52,9 +55,10 @@ class ChromeLauncher {
           '--no-first-run',
           '--no-default-browser-check',
           '--disable-features=Translate',
-          '--window-size=1200,860',
+          '--window-size=520,720',
           if (minimized) '--start-minimized',
-          url,
+          // Ventana limpia, sin pestañas ni barra de direcciones: se ve como parte del programa.
+          '--app=$url',
         ],
         mode: ProcessStartMode.detached);
   }

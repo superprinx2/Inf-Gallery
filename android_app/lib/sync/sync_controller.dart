@@ -107,6 +107,25 @@ class SyncController extends ChangeNotifier {
   bool get pcHasDestination => pcStatus['hasDestination'] == true;
   String? get startProblem => pcStatus['startProblem'] as String?;
   String? get deleteMode => pcStatus['deleteMode'] as String?;
+  CleanupProgress get cleanupProgress => CleanupProgress.fromJson(pcStatus['cleanup']);
+
+  /// El asistente de la laptop busca lo que ya está guardado ahí (no borra nada).
+  Future<String?> cleanupScan() => _cleanupCall((cl) => cl.cleanupScan());
+
+  /// El asistente de la laptop borra de Google Fotos lo que ya verificó en la laptop.
+  Future<String?> cleanupClean() => _cleanupCall((cl) => cl.cleanupClean());
+
+  Future<String?> _cleanupCall(Future<void> Function(SyncClient) op) async {
+    final cl = _client;
+    if (cl == null) return 'Primero vincula el celular con la laptop.';
+    try {
+      await op(cl);
+      await _beat();
+      return null;
+    } on SyncException catch (e) {
+      return e.message;
+    }
+  }
 
   Future<void> load() async {
     if (_loaded) return;

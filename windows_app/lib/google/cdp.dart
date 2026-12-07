@@ -134,6 +134,34 @@ class CdpBrowser {
     }
   }
 
+  Future<String?> browserWsUrl() async {
+    try {
+      final j = await _getJson('/json/version');
+      return (j as Map)['webSocketDebuggerUrl'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Minimiza ('minimized') o muestra ('normal') la ventana de una pestaña.
+  Future<void> setWindowState(String targetId, String state) async {
+    final ws = await browserWsUrl();
+    if (ws == null) return;
+    final conn = await CdpConnection.connect(ws);
+    try {
+      final w = await conn.send('Browser.getWindowForTarget', {'targetId': targetId});
+      final id = w['windowId'];
+      if (id != null) {
+        await conn.send('Browser.setWindowBounds', {
+          'windowId': id,
+          'bounds': {'windowState': state}
+        });
+      }
+    } finally {
+      await conn.close();
+    }
+  }
+
   Future<String?> userAgent() async {
     try {
       final j = await _getJson('/json/version');

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:aves/model/source/collection_source.dart';
 import 'package:aves/sync/gi_updates.dart';
+import 'package:aves/sync/cleanup_page.dart';
 import 'package:aves/sync/google_photos_page.dart';
 import 'package:aves/sync/pc_photos_page.dart';
 import 'package:aves/sync/scan_page.dart';
@@ -270,6 +271,24 @@ class _GiSyncPageState extends State<GiSyncPage> {
                 ),
                 const SizedBox(height: 16),
                 _CloudCard(controller: c, onError: (m) => _snack(m, error: true)),
+                const SizedBox(height: 12),
+                Card(
+                  child: ListTile(
+                    key: const Key('btnOpenCleanup'),
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: GiColors.cyan, borderRadius: BorderRadius.circular(12)),
+                      child: const Icon(Icons.auto_awesome_rounded, color: Colors.white),
+                    ),
+                    title: const Text('Asistente de limpieza', style: TextStyle(fontWeight: FontWeight.w800)),
+                    subtitle: const Text('Borra de Google Fotos lo que ya está guardado en la laptop y libera espacio.'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      settings: const RouteSettings(name: GiCleanupPage.routeName),
+                      builder: (_) => GiCleanupPage(controller: c),
+                    )),
+                  ),
+                ),
                 const SizedBox(height: 16),
                 _LocalCard(controller: c, onMove: _moveLocal, manageMediaOk: _manageMediaOk, onFixManageMedia: () async {
                   await SyncNative.requestManageMedia();
