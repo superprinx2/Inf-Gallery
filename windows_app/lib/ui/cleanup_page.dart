@@ -4,7 +4,7 @@ import 'package:path/path.dart' as p;
 
 import '../services/app_controller.dart';
 import '../services/system_info.dart';
-import 'home_page.dart' show goBackFrom;
+import 'home_page.dart' show HomeTabs, goBackFrom;
 import 'theme.dart';
 
 /// Asistente inteligente de limpieza: encuentra las fotos de Google Fotos que ya
@@ -130,6 +130,22 @@ class CleanupPage extends StatelessWidget {
                         style: FilledButton.styleFrom(backgroundColor: GiColors.green),
                         icon: const Icon(Icons.cleaning_services_rounded),
                         label: Text('Liberar ${SystemInfo.formatBytes(pr.matchedBytes)}'),
+                      ),
+                    if (!busy && pr.state == CleanupState.ready && pr.matched == 0 && pr.scanned > 0)
+                      FilledButton.icon(
+                        key: const Key('btnCleanupMigrate'),
+                        onPressed: () async {
+                          final err = await c.startMigration();
+                          if (!context.mounted) return;
+                          if (err != null) {
+                            _snack(context, err, error: true);
+                          } else {
+                            HomeTabs.maybeOf(context)?.go(HomeTabs.home);
+                          }
+                        },
+                        style: FilledButton.styleFrom(backgroundColor: GiColors.violet, foregroundColor: Colors.white),
+                        icon: const Icon(Icons.cloud_download_rounded),
+                        label: const Text('Continuar la migración'),
                       ),
                     if (busy) OutlinedButton(key: const Key('btnCleanupStop'), onPressed: c.stopCleanup, child: const Text('Detener')),
                   ]),

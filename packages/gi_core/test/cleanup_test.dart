@@ -57,6 +57,27 @@ void main() {
     await a.dispose();
   });
 
+  test('nada en la laptop todavía: lo dice claro y sugiere continuar la migración (no "no hay fotos")', () async {
+    final empty = await tempDir('cleanup_vacia');
+    final a = CleanupAssistant(source: cloud, ledger: ledger, library: LibraryIndex(empty.path, maxAge: Duration.zero), deleteMode: DeleteMode.trash);
+    await a.scan();
+    expect(a.snapshot.scanned, 6);
+    expect(a.matches.where((m) => m.reason != 'registro'), isEmpty);
+    await a.dispose();
+    await empty.delete(recursive: true);
+    // Sin registro ni archivos: ninguna coincide
+    final dir2 = await tempDir('cleanup_vacia2');
+    final l2 = await Ledger.open(dir2.path);
+    final b = CleanupAssistant(source: cloud, ledger: l2, library: LibraryIndex(dir2.path, maxAge: Duration.zero), deleteMode: DeleteMode.trash);
+    await b.scan();
+    expect(b.snapshot.matched, 0);
+    expect(b.snapshot.message, contains('Revisé 6 foto(s)'));
+    expect(b.snapshot.message, contains('Continuar la migración'));
+    await b.dispose();
+    await l2.close();
+    await dir2.delete(recursive: true);
+  });
+
   test('liberar: borra solo las que están en la laptop y lo registra', () async {
     final a = assistant();
     await a.scan();

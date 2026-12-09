@@ -711,6 +711,31 @@ void main() {
     await shutdown(tester);
   });
 
+  testWidgets('Asistente: si ninguna está en la laptop, ofrece "Continuar la migración" y la inicia', (tester) async {
+    await boot(tester);
+    google.add(12);
+    google.state = GoogleConnState.loggedIn;
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'V'));
+      await controller.setDeleteMode(DeleteMode.trash);
+    });
+    await tester.tap(find.byKey(const Key('btnConnectGoogle')));
+    await settle(tester);
+    await tester.ensureVisible(find.byKey(const Key('btnOpenCleanup')));
+    await tester.tap(find.byKey(const Key('btnOpenCleanup')));
+    await pumpFor(tester);
+    await tester.tap(find.byKey(const Key('btnCleanupScan')));
+    await waitUntil(tester, () => controller.cleanupProgress.state == CleanupState.ready);
+    await pumpFor(tester);
+    expect(controller.cleanupProgress.matched, 0);
+    expect(find.textContaining('todavía no están en tu laptop'), findsOneWidget);
+    expect(find.byKey(const Key('btnCleanupClean')), findsNothing);
+    await tester.tap(find.byKey(const Key('btnCleanupMigrate')));
+    await waitUntil(tester, () => controller.progress.migrated >= 12);
+    expect(controller.progress.migrated, 12);
+    await shutdown(tester);
+  });
+
   testWidgets('Cerrar el programa a mitad: al volver a abrirlo retoma solo, sin repetir fotos', (tester) async {
     await boot(tester);
     google.add(40);

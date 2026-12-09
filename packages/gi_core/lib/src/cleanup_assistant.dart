@@ -181,7 +181,12 @@ class CleanupAssistant {
           state: CleanupState.ready,
           matched: _matches.length,
           matchedBytes: bytes,
-          message: _matches.isEmpty ? 'No hay fotos para liberar: nada de tu Google Fotos está duplicado en la laptop.' : '${_matches.length} foto(s) ya están en tu laptop y se pueden borrar de Google Fotos.'));
+          message: _matches.isNotEmpty
+              ? '${_matches.length} foto(s) ya están en tu laptop y se pueden borrar de Google Fotos.'
+              : scanned == 0
+                  ? 'No se pudo leer tu Google Fotos. Revisa que la ventana de Google tenga tu sesión iniciada y vuelve a analizar.'
+                  : 'Revisé $scanned foto(s) de tu Google Fotos y todavía no están en tu laptop, así que no hay nada que liberar. '
+                      'Para traerlas, pulsa "Continuar la migración".'));
     } on CloudAuthException catch (e) {
       _emit((_) => _with(state: CleanupState.needsLogin, message: e.toString()));
     } catch (e) {
