@@ -106,9 +106,11 @@ class FakeGoogle implements GoogleConnector {
   @override
   Future<List<CloudItem>> resolve(List<CloudItem> items) async => items.map((i) => i.copyWith(fileName: '${i.id}.jpg', size: files[i.id]!.length, taken: DateTime(2022, 8, 1))).toList();
 
+  final Set<String> failing = {};
   @override
   Future<void> download(CloudItem item, File target, {void Function(int, int?)? onProgress, CancelToken? cancel}) async {
     if (downloadDelay > Duration.zero) await Future<void>.delayed(downloadDelay);
+    if (failing.contains(item.id)) throw const SocketException('429 Too Many Requests');
     await target.writeAsBytes(files[item.id]!);
     onProgress?.call(files[item.id]!.length, files[item.id]!.length);
   }
@@ -133,6 +135,7 @@ void main() {
     HttpOverrides.global = null;
     fakeAutoStart = false;
     AppController.chromeAccountsOverride = () => const [];
+    AppController.backoffBase = Duration.zero;
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -733,6 +736,36 @@ void main() {
     await tester.tap(find.byKey(const Key('btnCleanupMigrate')));
     await waitUntil(tester, () => controller.progress.migrated >= 12);
     expect(controller.progress.migrated, 12);
+    await shutdown(tester);
+  });
+
+  testWidgets('Si quedan fotos sin bajar: NO dice "completa" ni 100 %, y se queda para reintentar', (tester) async {
+    await boot(tester);
+    google.add(10);
+    google.state = GoogleConnState.loggedIn;
+    google.failing.addAll(['f2', 'f7']);
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'Q'));
+      await controller.setDeleteMode(DeleteMode.trash);
+    });
+    await tester.tap(find.byKey(const Key('btnConnectGoogle')));
+    await settle(tester);
+    await tester.ensureVisible(find.byKey(const Key('btnStart')));
+    await tester.tap(find.byKey(const Key('btnStart')));
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
+    await pumpFor(tester);
+    expect(controller.progress.remaining, 2);
+    expect(find.text('¡Migración completa!'), findsNothing);
+    expect(find.textContaining('Quedan 2 foto(s) por bajar'), findsOneWidget);
+    expect(find.text('100%'), findsNothing);
+    expect(settings.data['resumeMigration'], '1', reason: 'se reintentará sola');
+    // Ya sin el límite de Google, "Continuar migración" termina el resto.
+    google.failing.clear();
+    await tester.tap(find.byKey(const Key('btnStart')));
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished && controller.progress.remaining == 0);
+    await pumpFor(tester);
+    expect(find.text('¡Migración completa!'), findsOneWidget);
+    expect(settings.data['resumeMigration'], isNull);
     await shutdown(tester);
   });
 

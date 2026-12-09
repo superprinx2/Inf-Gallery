@@ -277,15 +277,22 @@ void main() {
       await e.dispose();
     });
 
-    test('reintenta un elemento como máximo N veces y no se cuelga', () async {
+    test('reintenta un elemento como máximo N veces por pasada, no se cuelga y NO dice "todas"', () async {
       cloud.add('x', fakeJpeg());
       cloud.failingDownload.add('x');
       final e = engine();
-      for (var i = 0; i < 5; i++) {
-        await e.start();
-      }
+      await e.start();
       expect(ledger['gp:x']!.attempts, 3);
       expect(e.snapshot.state, EngineState.finished);
+      expect(e.snapshot.remaining, 1);
+      expect(e.snapshot.message, contains('Quedan 1 foto'));
+      expect(e.snapshot.message, isNot(contains('Todas tus fotos')));
+      // La próxima ejecución la vuelve a intentar (antes quedaba saltada para siempre)
+      cloud.failingDownload.clear();
+      await e.start();
+      expect(ledger.isFinished('gp:x'), isTrue);
+      expect(e.snapshot.remaining, 0);
+      expect(e.snapshot.message, contains('Todas tus fotos'));
       await e.dispose();
     });
 

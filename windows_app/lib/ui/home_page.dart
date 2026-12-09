@@ -572,9 +572,11 @@ class _ProgressCard extends StatelessWidget {
     final c = controller;
     final p = c.progress;
     final running = c.isMigrating;
-    final pending = max(0, p.found - p.migrated - p.alreadyDone);
+    // Si al terminar quedaron fotos en Google, nunca se muestra 100 %.
+    final pending = max(p.remaining, max(0, p.found - p.migrated - p.alreadyDone));
+    final leftover = p.state == EngineState.finished && p.remaining > 0;
     final total = p.migrated + pending;
-    final ratio = total == 0 ? (p.state == EngineState.finished ? 1.0 : 0.0) : p.migrated / total;
+    final ratio = total == 0 ? (p.state == EngineState.finished && !leftover ? 1.0 : 0.0) : min(leftover ? 0.99 : 1.0, p.migrated / total);
     final eta = p.bytesPerSecond > 0 && pending > 0 && p.migrated > 0 ? Duration(seconds: (pending * (p.bytes / max(1, p.migrated)) / p.bytesPerSecond).round()) : null;
 
     final (stateText, stateColor) = switch (p.state) {
@@ -583,6 +585,7 @@ class _ProgressCard extends StatelessWidget {
       EngineState.pausing => ('Pausando de forma segura…', GiColors.amber),
       EngineState.paused => ('En pausa — el avance está guardado', GiColors.amber),
       EngineState.needsLogin => ('Necesita que inicies sesión en Google', GiColors.amber),
+      EngineState.finished when leftover => ('Quedan ${p.remaining} foto(s) por bajar — se reintenta sola', GiColors.amber),
       EngineState.finished => ('¡Migración completa!', GiColors.green),
       EngineState.error => ('Detenido', GiColors.red),
     };
@@ -591,7 +594,7 @@ class _ProgressCard extends StatelessWidget {
       step: 4,
       title: 'Migración',
       icon: Icons.swap_horiz_rounded,
-      done: p.state == EngineState.finished,
+      done: p.state == EngineState.finished && !leftover,
       trailing: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(color: GiColors.violet.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(20)),

@@ -99,6 +99,10 @@ class AppController extends ChangeNotifier implements SyncHost {
   GoogleConnState googleState = GoogleConnState.disconnected;
   String? googleAccount;
 
+  /// Espera tras errores de descarga (Google puede limitar si se baja muy rápido).
+  @visibleForTesting
+  static Duration backoffBase = const Duration(seconds: 2);
+
   /// La cuenta de Google de tu Chrome de siempre: se usa para entrar sin escribir el correo.
   String get chromeAccount => _chromeAccount ??= (chromeAccountsOverride ?? ChromeLauncher.browserAccounts)().firstOrNull ?? '';
   String? _chromeAccount;
@@ -637,6 +641,7 @@ class AppController extends ChangeNotifier implements SyncHost {
       concurrency: concurrency,
       findExisting: _findExisting,
       onSaved: _saveMetadata,
+      backoffBase: backoffBase,
     );
     _engine!.deleteMode = deleteMode;
     _engine!.concurrency = concurrency;
@@ -647,7 +652,10 @@ class AppController extends ChangeNotifier implements SyncHost {
         lastWatch = DateTime.now();
         if (_fullRunActive) {
           _fullRunActive = false;
-          settings.setString('resumeMigration', null);
+          // Solo se da por terminada si de verdad no quedó nada en Google;
+          // si quedaron fotos, se reintenta sola cada 10 minutos.
+          if (p.remaining == 0) settings.setString('resumeMigration', null);
+          if (p.remaining > 0) _lastResumeAttempt = DateTime.now();
         }
       }
       if (p.state == EngineState.needsLogin) googleState = GoogleConnState.browserOpen;
