@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:gi_core/gi_core.dart';
+import 'package:path/path.dart' as p;
 
 import '../google/chrome_launcher.dart';
 import '../google/google_photos_source.dart';
@@ -38,6 +39,7 @@ abstract class GoogleConnector implements CloudSource, RecentCloudSource {
   Future<void> stopLearning();
   bool get isLearning;
   LearnedAction? get learnedPurge;
+  set learnedPurge(LearnedAction? action);
   set onLearned(void Function(LearnedAction action)? cb);
   Future<void> dispose();
 }
@@ -248,9 +250,16 @@ class AppController extends ChangeNotifier implements SyncHost {
       } catch (_) {}
     }
     google.onLearned = (action) {
-      settings.setString('learnedPurge', jsonEncode(action.toJson()));
+      unawaited(_saveLearned(action));
       _notify();
     };
+    // Lo aprendido se guarda también fuera de los ajustes, así no se pierde al
+    // reinstalar ni al cambiar de laptop (viaja con la carpeta de fotos).
+    if (google.learnedPurge != null) {
+      unawaited(_saveLearned(google.learnedPurge!));
+    } else {
+      _adoptLearned(_readLearnedFile(globalLearnedFile));
+    }
     final dest = settings.getString('destination');
     if (dest != null && await Directory(dest).exists()) {
       await _openDestination(dest);
@@ -357,7 +366,7 @@ class AppController extends ChangeNotifier implements SyncHost {
     // Respetar la pausa del usuario y no reintentar si falta iniciar sesión.
     if (progress.state == EngineState.paused || progress.state == EngineState.pausing) return;
     if (lastWatch != null && DateTime.now().difference(lastWatch!) < watchInterval) return;
-    if (deleteMode == DeleteMode.permanent && google.learnedPurge == null) return;
+    if (deleteMode == DeleteMode.permanent && !google.canDeletePermanently) return;
     if (googleState == GoogleConnState.disconnected && settings.getString('googleEverLoggedIn') == '1') {
       // Chrome se cerró: se vuelve a abrir minimizado (la sesión sigue guardada).
       try {
@@ -439,6 +448,11 @@ class AppController extends ChangeNotifier implements SyncHost {
     progress = EngineProgress(migrated: _ledger!.migratedCount, bytes: _ledger!.totalBytesSaved);
     unawaited(_fillMetadata(path));
     unawaited(_warmThumbnails());
+    if (google.learnedPurge == null) {
+      _adoptLearned(_readLearnedFile(_folderLearnedFile));
+    } else {
+      unawaited(_saveLearned(google.learnedPurge!));
+    }
   }
 
   /// Motor de miniaturas de Windows (fotos, HEIC y videos). Se puede cambiar en pruebas.
@@ -588,6 +602,50 @@ class AppController extends ChangeNotifier implements SyncHost {
     unawaited(_tick());
   }
 
+  /// Archivo con lo aprendido, común a todas las carpetas de este usuario de Windows.
+  static String? get globalLearnedFile {
+    final appData = Platform.environment['APPDATA'];
+    return appData == null ? null : p.join(appData, 'com.galeriainfinite', 'borrado_permanente.json');
+  }
+
+  String? get _folderLearnedFile => destinationRoot == null ? null : p.join(destinationRoot!, Ledger.folderName, 'borrado_permanente.json');
+
+  LearnedAction? _readLearnedFile(String? path) {
+    if (path == null) return null;
+    try {
+      final f = File(path);
+      if (!f.existsSync()) return null;
+      return LearnedAction.fromJson(jsonDecode(f.readAsStringSync()));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _adoptLearned(LearnedAction? a) {
+    if (a == null || google.learnedPurge != null) return;
+    google.learnedPurge = a;
+    unawaited(_saveLearned(a));
+  }
+
+  Future<void> _saveLearned(LearnedAction action) async {
+    final json = jsonEncode(action.toJson());
+    if (settings.getString('learnedPurge') != json) await settings.setString('learnedPurge', json);
+    for (final path in [if (!_skipGlobalLearned) globalLearnedFile, _folderLearnedFile]) {
+      if (path == null) continue;
+      try {
+        final f = File(path);
+        if (f.existsSync() && f.readAsStringSync() == json) continue;
+        await f.parent.create(recursive: true);
+        await f.writeAsString(json, flush: true);
+      } catch (_) {}
+    }
+  }
+
+  /// En pruebas no se toca el archivo global del usuario.
+  @visibleForTesting
+  static bool skipGlobalLearned = false;
+  bool get _skipGlobalLearned => skipGlobalLearned;
+
   Future<void> startLearning() async {
     try {
       await google.startLearning();
@@ -605,7 +663,12 @@ class AppController extends ChangeNotifier implements SyncHost {
 
   Future<void> forgetLearned() async {
     await settings.setString('learnedPurge', null);
-    if (google is GooglePhotosSource) (google as GooglePhotosSource).learnedPurge = null;
+    for (final path in [if (!_skipGlobalLearned) globalLearnedFile, _folderLearnedFile]) {
+      try {
+        if (path != null && File(path).existsSync()) await File(path).delete();
+      } catch (_) {}
+    }
+    google.learnedPurge = null;
     if (deleteMode == DeleteMode.permanent) await setDeleteMode(DeleteMode.trash);
     _notify();
   }
@@ -624,9 +687,6 @@ class AppController extends ChangeNotifier implements SyncHost {
   String? startProblem() {
     if (destinationRoot == null) return 'Primero elige la carpeta donde se guardarán tus fotos.';
     if (googleState != GoogleConnState.loggedIn) return 'Primero conecta Google Fotos e inicia sesión.';
-    if (deleteMode == DeleteMode.permanent && google.learnedPurge == null) {
-      return 'Para el borrado permanente, primero enséñale al programa cómo se hace (botón "Aprender").';
-    }
     return null;
   }
 

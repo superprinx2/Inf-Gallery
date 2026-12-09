@@ -321,11 +321,46 @@ void main() {
       expect(jsonEncode(g.calls.single.$2), jsonEncode([null, 2, ['k1', 'k2'], 4]));
     });
 
-    test('permanente sin aprender: no se puede y no envía nada', () async {
-      final g = _RecordingSource();
-      expect(g.canDeletePermanently, isFalse);
-      await expectLater(g.deletePermanently([const CloudItem(id: 'a', deleteKey: 'k1')]), throwsStateError);
-      expect(g.calls, isEmpty);
+    test('permanente sin enseñar: lo descubre solo, comprobando en la papelera, y lo guarda', () async {
+      final g = _FakeGoogleRpc()..purgeSettle = Duration.zero;
+      LearnedAction? saved;
+      g.onLearned = (a) => saved = a;
+      expect(g.canDeletePermanently, isTrue);
+      const a = CloudItem(id: 'm1', deleteKey: 'k1'), b = CloudItem(id: 'm2', deleteKey: 'k2');
+      await g.trash([a, b]);
+      await g.deletePermanently([a, b]);
+      expect(g.state, {'k1': 'gone', 'k2': 'gone'});
+      expect(saved?.template, '[null,2,"__GI_KEYS__",1]');
+      expect(g.learnedPurge, saved);
+      // El intento que la sacaba de la papelera se corrigió devolviéndola a la papelera.
+      expect(g.restoredThenRetrashed, isTrue);
+      // La segunda vez ya no prueba nada: una sola llamada con lo aprendido.
+      g.log.clear();
+      const c = CloudItem(id: 'm3', deleteKey: 'k3');
+      g.state['k3'] = 'trash';
+      await g.deletePermanently([c]);
+      expect(g.log, ['[null,2,["k3"],1]']);
+      expect(g.state['k3'], 'gone');
+    });
+
+    test('permanente: nunca prueba con una foto que no esté en la papelera', () async {
+      final g = _FakeGoogleRpc()..purgeSettle = Duration.zero;
+      const a = CloudItem(id: 'm1', deleteKey: 'k1');
+      g.state['k1'] = 'library';
+      await expectLater(g.deletePermanently([a]), throwsStateError);
+      expect(g.log, isEmpty);
+      expect(g.state['k1'], 'library');
+    });
+
+    test('permanente: si Google no acepta ninguna forma, queda en la papelera y no insiste', () async {
+      final g = _FakeGoogleRpc(purgeShape: 'nada')..purgeSettle = Duration.zero;
+      const a = CloudItem(id: 'm1', deleteKey: 'k1');
+      await g.trash([a]);
+      await expectLater(g.deletePermanently([a]), throwsStateError);
+      expect(g.state['k1'], 'trash');
+      final tries = g.log.length;
+      await expectLater(g.deletePermanently([a]), throwsStateError);
+      expect(g.log.length, tries, reason: 'no vuelve a probar en la misma sesión');
     });
   });
 }
@@ -336,6 +371,61 @@ class _RecordingSource extends GooglePhotosSource {
   @override
   Future<Object?> rpc(String rpcId, Object? payload) async {
     calls.add((rpcId, payload));
+    return null;
+  }
+}
+
+/// Google Fotos simulado: biblioteca, papelera y borrado definitivo.
+class _FakeGoogleRpc extends GooglePhotosSource {
+  final String purgeShape;
+  final Map<String, String> state = {}; // clave -> library | trash | gone
+  final List<String> log = [];
+  bool restoredThenRetrashed = false;
+  bool _restored = false;
+  _FakeGoogleRpc({this.purgeShape = '[null,2,1]'}) : super(port: 1);
+
+  String _idToKey(String id) => 'k${id.substring(1)}';
+
+  @override
+  Future<Object?> rpc(String rpcId, Object? payload) async {
+    final pl = payload as List;
+    if (rpcId == 'XwAOJf') {
+      final keys = (pl[2] as List).cast<String>();
+      final shape = jsonEncode([pl[0], pl[1], if (pl.length > 3) pl[3]]);
+      if (shape == '[null,1,3]') {
+        for (final k in keys) {
+          state[k] = 'trash';
+        }
+        if (_restored) restoredThenRetrashed = true;
+        return [];
+      }
+      log.add(jsonEncode(pl));
+      if (shape == purgeShape) {
+        for (final k in keys) {
+          if (state[k] == 'trash') state[k] = 'gone';
+        }
+        return [];
+      }
+      if (shape == '[null,2,3]') {
+        // Una forma equivocada que restaura en vez de borrar.
+        for (final k in keys) {
+          state[k] = 'library';
+        }
+        _restored = true;
+        return [];
+      }
+      throw StateError('Google rechazó $shape');
+    }
+    if (rpcId == 'zy0IHe') {
+      final ids = state.entries.where((e) => e.value == 'trash').map((e) => 'm${e.key.substring(1)}').toList();
+      return [ids.map((i) => [i]).toList(), null];
+    }
+    if (rpcId == 'EWgK9e') {
+      final keys = ((((pl[0] as List)[0] as List)[0]) as List).map((e) => (e as List).first as String);
+      return [
+        [null, [for (final id in keys) if (state[_idToKey(id)] == 'library') [id, [null, null, null, '\$id.jpg', null, null, null, null, null, 10]]]]
+      ];
+    }
     return null;
   }
 }

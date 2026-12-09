@@ -238,7 +238,7 @@ class CleanupAssistant {
       return;
     }
     if (deleteMode == DeleteMode.permanent && !source.canDeletePermanently) {
-      _emit((_) => _with(state: CleanupState.error, message: 'Para el borrado permanente, primero enséñale al asistente cómo se hace (Ajustes → Aprender).'));
+      _emit((_) => _with(state: CleanupState.error, message: 'Para el borrado permanente, no está disponible con esta conexión. Usa "Enviar a papelera".'));
       return;
     }
     _busy = true;

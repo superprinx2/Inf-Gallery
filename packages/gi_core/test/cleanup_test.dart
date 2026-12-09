@@ -120,7 +120,7 @@ void main() {
     cloud.permanentAvailable = false;
     a.deleteMode = DeleteMode.permanent;
     await a.clean();
-    expect(a.snapshot.message, contains('Aprender'));
+    expect(a.snapshot.message, contains('papelera'));
     expect(cloud.trashed, isEmpty);
     await a.dispose();
   });

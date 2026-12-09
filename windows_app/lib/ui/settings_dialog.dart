@@ -268,7 +268,7 @@ class _LearnBox extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              learned ? 'Aprendido: ya sé borrar de forma permanente' : 'Modo aprendizaje (asistente inteligente)',
+              learned ? 'Borrado permanente listo' : 'Borrado permanente automático',
               key: const Key('learnStatus'),
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
@@ -277,11 +277,11 @@ class _LearnBox extends StatelessWidget {
         const SizedBox(height: 6),
         Text(
           learned
-              ? 'Repetiré automáticamente la acción que me enseñaste, foto por foto y solo después de verificar la copia.'
-              : 'Google no ofrece una forma oficial de borrar definitivamente. Enséñame una vez:\n'
-                  '1. Pulsa "Aprender". Se abrirá la Papelera de Google Fotos en Chrome.\n'
-                  '2. Elige UNA foto de la papelera y pulsa "Eliminar definitivamente".\n'
-                  '3. Yo observo cómo lo hace la web y lo repito después por ti.',
+              ? 'Cada foto se borra de Google Fotos para siempre solo después de verificar que su copia ya está en tu laptop. '
+                  'Queda guardado en el programa y en tu carpeta de fotos: no te lo volverá a pedir.'
+              : 'No necesitas hacer nada: con la primera foto ya copiada a tu laptop, el programa la envía a la papelera '
+                  'y la elimina definitivamente él solo. Si Google no lo permitiera, la foto queda en la papelera '
+                  '(se vacía sola en 60 días) y puedes enseñárselo a mano aquí abajo.',
           style: const TextStyle(color: GiColors.textDim, height: 1.4),
         ),
         const SizedBox(height: 10),
@@ -291,7 +291,7 @@ class _LearnBox extends StatelessWidget {
               key: const Key('btnLearn'),
               onPressed: c.googleState.name == 'disconnected' ? null : c.startLearning,
               icon: const Icon(Icons.school_rounded),
-              label: const Text('Aprender'),
+              label: const Text('Enseñar manualmente'),
             ),
           if (learning) ...[
             const Padding(padding: EdgeInsets.all(8), child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),

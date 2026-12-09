@@ -52,7 +52,8 @@ class FakeGoogle implements GoogleConnector {
   @override
   bool get isLearning => learning;
   @override
-  bool get canDeletePermanently => learnedPurge != null;
+  bool get canDeletePermanently => true;
+  int autoLearned = 0;
   bool lastOpenMinimized = false;
   final Map<String, List<int>> thumbs = {};
 
@@ -118,7 +119,15 @@ class FakeGoogle implements GoogleConnector {
   @override
   Future<void> trash(List<CloudItem> items) async => trashed.addAll(items.map((e) => e.id));
   @override
-  Future<void> deletePermanently(List<CloudItem> items) async => purged.addAll(items.map((e) => e.id));
+  Future<void> deletePermanently(List<CloudItem> items) async {
+    if (learnedPurge == null) {
+      // Igual que el programa real: lo descubre solo la primera vez.
+      autoLearned++;
+      learnedPurge = const LearnedAction('XwAOJf', '[null,2,"__GI_KEYS__",3]');
+      _onLearned?.call(learnedPurge!);
+    }
+    purged.addAll(items.map((e) => e.id));
+  }
 }
 
 void main() {
@@ -137,6 +146,7 @@ void main() {
     AppController.chromeAccountsOverride = () => const [];
     AppController.thumbnailMaker = null;
     AppController.backoffBase = Duration.zero;
+    AppController.skipGlobalLearned = true;
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -393,7 +403,7 @@ void main() {
     expect(find.byKey(const Key('btnStopLearn')), findsOneWidget);
     google.simulateUserTeaches();
     await settle(tester);
-    expect(find.text('Aprendido: ya sé borrar de forma permanente'), findsOneWidget);
+    expect(find.text('Borrado permanente listo'), findsOneWidget);
     expect(settings.data['learnedPurge'], isNotNull);
     // Olvidar
     await tester.ensureVisible(find.byKey(const Key('btnForgetLearn')));
@@ -442,19 +452,31 @@ void main() {
     await shutdown(tester);
   });
 
-  testWidgets('Permanente sin aprender: no deja empezar y explica por qué', (tester) async {
+  testWidgets('Permanente sin enseñar nada: lo hace solo y lo guarda para siempre', (tester) async {
     await boot(tester);
+    google.add(4);
     google.state = GoogleConnState.loggedIn;
+    final dest = p.join(tmp.path, 'D4');
     await tester.runAsync(() async {
-      await controller.chooseDestination(p.join(tmp.path, 'D4'));
+      await controller.chooseDestination(dest);
       await controller.connectGoogle();
       await controller.setDeleteMode(DeleteMode.permanent);
     });
     await tester.pump();
+    expect(controller.startProblem(), isNull);
     await tester.tap(find.byKey(const Key('btnStart')));
-    await settle(tester);
-    expect(find.textContaining('enséñale al programa'), findsWidgets);
-    expect(controller.isMigrating, isFalse);
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
+    expect(google.purged.length, 4);
+    expect(google.autoLearned, 1, reason: 'se descubre una sola vez');
+    expect(settings.data['learnedPurge'], isNotNull);
+    // También queda en la carpeta de fotos (sobrevive a reinstalar).
+    final f = File(p.join(dest, Ledger.folderName, 'borrado_permanente.json'));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 50 && !f.existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    });
+    expect(f.existsSync(), isTrue);
     await shutdown(tester);
   });
 

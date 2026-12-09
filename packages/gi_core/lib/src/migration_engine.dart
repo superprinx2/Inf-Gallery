@@ -894,7 +894,7 @@ class MigrationEngine {
     await source.trash([item]);
     if (deleteMode == DeleteMode.permanent) {
       if (!source.canDeletePermanently) {
-        throw StateError('El borrado permanente aún no está disponible. Usa "Enviar a papelera" o activa el aprendizaje.');
+        throw StateError('El borrado permanente no está disponible con esta conexión. Usa "Enviar a papelera".');
       }
       await source.deletePermanently([item]);
     }

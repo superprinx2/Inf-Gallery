@@ -50,8 +50,98 @@ class GooglePhotosSource implements CloudSource, RecentCloudSource {
 
   bool get isLearning => _learning;
 
+  /// Siempre disponible: si aún no se conoce la forma de borrar definitivamente,
+  /// el programa la descubre solo la primera vez (ver [autoLearnPurge]).
   @override
-  bool get canDeletePermanently => learnedPurge != null;
+  bool get canDeletePermanently => true;
+
+  /// Formas posibles de "Eliminar definitivamente" de la papelera, en orden.
+  /// Se prueban SOLO sobre fotos que ya están en la papelera y cuya copia en la
+  /// laptop ya se verificó, y se confirma mirando la papelera de Google.
+  static const purgeCandidates = [
+    '[null,2,"__GI_KEYS__",3]',
+    '[null,2,"__GI_KEYS__",2]',
+    '[null,2,"__GI_KEYS__",1]',
+    '[null,2,"__GI_KEYS__",4]',
+    '[null,2,"__GI_KEYS__"]',
+    '[null,4,"__GI_KEYS__",3]',
+    '[null,5,"__GI_KEYS__",3]',
+  ];
+
+  /// Espera tras cada intento antes de mirar la papelera (Google tarda un poco).
+  Duration purgeSettle = const Duration(seconds: 2);
+  Future<LearnedAction?>? _autoLearning;
+  bool _autoLearnFailed = false;
+  String? _learnedWithId;
+
+  /// ¿Está esta foto en la papelera de Google Fotos? (lista zy0IHe)
+  Future<bool> inTrash(CloudItem item, {int maxPages = 60}) async {
+    String? page;
+    for (var i = 0; i < maxPages; i++) {
+      final data = await rpc('zy0IHe', [page]);
+      final raw = jsonEncode(data);
+      if (raw.contains('"${item.id}"') || (item.deleteKey != null && raw.contains('"${item.deleteKey}"'))) return true;
+      final next = _at<String>(data, [1]);
+      if (next == null || next.isEmpty || next == page) return false;
+      page = next;
+    }
+    return false;
+  }
+
+  /// ¿Sigue la foto en la biblioteca (p. ej. si un intento la restauró)?
+  Future<bool> _alive(CloudItem item) async {
+    try {
+      final r = await resolve([CloudItem(id: item.id, deleteKey: item.deleteKey)]);
+      return r.isNotEmpty && r.first.fileName != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Descubre solo cómo borrar definitivamente, usando [trashed] (que ya está en
+  /// la papelera). Guarda lo aprendido para no volver a hacerlo nunca.
+  Future<LearnedAction?> autoLearnPurge(CloudItem trashed) {
+    if (learnedPurge != null) return Future.value(learnedPurge);
+    if (_autoLearnFailed) return Future.value(null);
+    return _autoLearning ??= _autoLearn(trashed).whenComplete(() => _autoLearning = null);
+  }
+
+  Future<LearnedAction?> _autoLearn(CloudItem item) async {
+    final key = item.deleteKey;
+    if (key == null) return null;
+    // Nunca se prueba con algo que no esté en la papelera (Google tarda un poco en mostrarla ahí).
+    var trashed = false;
+    for (var i = 0; i < 4 && !trashed; i++) {
+      if (i > 0) await Future<void>.delayed(purgeSettle * 2);
+      trashed = await inTrash(item);
+    }
+    if (!trashed) return null;
+    for (final tpl in purgeCandidates) {
+      final action = LearnedAction('XwAOJf', tpl);
+      try {
+        await rpc(action.rpcId, jsonDecode(tpl.replaceAll('"__GI_KEYS__"', jsonEncode([key]))));
+      } on CloudAuthException {
+        rethrow;
+      } catch (_) {
+        continue; // Google rechazó esta forma: probar la siguiente
+      }
+      await Future<void>.delayed(purgeSettle);
+      if (await inTrash(item)) continue; // no hizo nada
+      if (await _alive(item)) {
+        // La sacó de la papelera en vez de borrarla: se devuelve a la papelera.
+        try {
+          await trash([item]);
+        } catch (_) {}
+        continue;
+      }
+      learnedPurge = action;
+      _learnedWithId = item.id;
+      onLearned?.call(action);
+      return action;
+    }
+    _autoLearnFailed = true;
+    return null;
+  }
 
   Future<void> dispose() async {
     await _learnSub?.cancel();
@@ -406,8 +496,19 @@ async (rpcid, payloadJson) => {
 
   @override
   Future<void> deletePermanently(List<CloudItem> items) async {
-    final action = learnedPurge;
-    if (action == null) throw StateError('Aún no se aprendió el borrado permanente');
+    if (items.isEmpty) return;
+    var action = learnedPurge;
+    if (action == null) {
+      // Primera vez: descubrirlo solo con la primera foto (ya está en la papelera).
+      action = await autoLearnPurge(items.first);
+      if (action == null) {
+        throw StateError('No se pudo borrar definitivamente: la foto quedó en la papelera de Google Fotos (se vacía sola en 60 días). '
+            'Puedes enseñarle al programa con el botón "Enseñar manualmente" en Ajustes.');
+      }
+      // La foto con la que se aprendió ya quedó borrada.
+      items = items.where((i) => i.id != _learnedWithId).toList();
+      if (items.isEmpty) return;
+    }
     final keys = items.map((e) => e.deleteKey).whereType<String>().toList();
     final payload = jsonDecode(action.template.replaceAll('"__GI_KEYS__"', jsonEncode(keys)));
     await rpc(action.rpcId, payload);
