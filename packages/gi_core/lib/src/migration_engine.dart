@@ -484,6 +484,7 @@ class MigrationEngine {
   /// Paso 1: cuenta TODAS tus fotos de Google Fotos (las dos listas de Google)
   /// antes de bajar nada, para que el avance sea real.
   Future<List<CloudItem>> _census() async {
+    _censusShortBy = 0;
     final expected = _expectedOwned();
     List<CloudItem>? best;
     var bestOwned = -1;
@@ -517,13 +518,19 @@ class MigrationEngine {
       }
       _addLog('Google devolvió una lista incompleta ($owned de ~$expected foto(s)). Se renueva la conexión y se vuelve a contar.');
       if (attempt == 2) {
-        throw StateError('Google Fotos devolvió una lista incompleta ($bestOwned de ~$expected foto(s)). No se da por terminada: se reintenta sola en unos minutos.');
+        // Nunca se detiene por esto: se baja lo que Google muestra, ese número pasa
+        // a ser la nueva referencia, y al final no se dice "completa" sin volver a mirar.
+        _censusShortBy = expected - bestOwned;
+        _addLog('Google sigue mostrando $bestOwned de ~$expected foto(s). Se continúa con esas y se volverá a revisar al terminar.');
       }
     }
     final items = best ?? const <CloudItem>[];
     await _saveCount(bestOwned);
     return _finishCensus(items);
   }
+
+  /// En esta pasada Google mostró menos fotos de las esperadas (0 = normal).
+  int _censusShortBy = 0;
 
   /// Renovar la sesión de Google al empezar cada pasada si pasó este tiempo.
   Duration refreshEvery = const Duration(minutes: 30);
@@ -812,7 +819,23 @@ class MigrationEngine {
         final left = _remainingCount;
         final shared = _seenShared.length;
         final sharedNote = shared > 0 ? ' ($shared foto(s) compartidas por otras personas no se migran.)' : '';
-        if (left == 0) {
+        if (left == 0 && _censusShortBy > 0) {
+          // Se bajó todo lo que Google mostró, pero mostró menos que antes: no se da
+          // por terminada; la próxima pasada (con la nueva referencia) lo confirma.
+          _addLog('Se bajó todo lo que Google mostró. Como mostró ~$_censusShortBy foto(s) menos que antes, se vuelve a revisar en unos minutos.');
+          await _writeDiagnostics('google mostró ~$_censusShortBy menos; se revisa otra vez');
+          _emit((_) => _with(
+              state: EngineState.finished,
+              remaining: _censusShortBy,
+              counting: false,
+              message: 'Se bajó todo lo que Google Fotos mostró. Google mostró ~$_censusShortBy foto(s) menos que antes '
+                  '(quizá las borraste en Google): lo volveré a revisar solo en unos minutos para confirmar.$sharedNote',
+              currentName: null,
+              currentThumb: null,
+              currentReceived: 0,
+              currentTotal: null,
+              bytesPerSecond: 0));
+        } else if (left == 0) {
           _addLog('¡Migración completa! Se revisaron ${_seenOwned.length} foto(s) tuyas en Google Fotos.');
           await _writeDiagnostics('completa');
           _emit((_) => _with(state: EngineState.finished, remaining: 0, counting: false, message: '¡Listo! Todas tus fotos están en la laptop.$sharedNote', currentName: null, currentThumb: null, currentReceived: 0, currentTotal: null, bytesPerSecond: 0));

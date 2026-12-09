@@ -200,7 +200,7 @@ void main() {
       await e2.dispose();
     });
 
-    test('si Google sigue devolviendo una lista incompleta, NO la da por terminada (se reintenta sola)', () async {
+    test('si Google sigue mostrando menos fotos: NO se detiene, baja lo que ve, no dice "completa" y la siguiente pasada lo confirma', () async {
       final cloud = TrashCloud(pageSize: 100);
       for (var i = 0; i < 300; i++) {
         cloud.add('m$i', fakeJpeg(300 + i % 40, i));
@@ -208,19 +208,49 @@ void main() {
       final e1 = engine(cloud);
       await e1.start();
       await e1.dispose();
-      for (var i = 300; i < 400; i++) {
+      // Google ahora muestra solo 200 de las 300 (p. ej. se borraron 100 en la web)
+      // y hay 50 nuevas que bajar.
+      for (var i = 0; i < 100; i++) {
+        cloud.trashed.add('m$i');
+      }
+      for (var i = 300; i < 350; i++) {
         cloud.add('m$i', fakeJpeg(300 + i % 40, i));
       }
-      cloud
-        ..stale = true
-        ..refreshes = 0
-        ..refreshesToFix = 999;
       final e2 = engine(cloud);
       await e2.start();
-      expect(e2.snapshot.state, EngineState.error);
-      expect(e2.snapshot.message, contains('lista incompleta'));
+      expect(e2.snapshot.state, EngineState.finished, reason: 'nunca queda "Detenido" por esto');
+      expect(ledger.migratedCount, 350, reason: 'bajó las 50 nuevas igual');
+      // Google confirmó el mismo número dos veces: es real (se borraron en la web).
+      expect(e2.snapshot.remaining, 0);
+      await e2.dispose();
+    });
+
+    test('si Google da un número distinto cada vez (lista inestable): sigue bajando, no dice "completa" y la siguiente pasada confirma', () async {
+      final cloud = _WobblyCloud();
+      for (var i = 0; i < 300; i++) {
+        cloud.add('m$i', fakeJpeg(300 + i % 40, i));
+      }
+      final e1 = engine(cloud);
+      await e1.start();
+      await e1.dispose();
+      for (var i = 300; i < 350; i++) {
+        cloud.add('m$i', fakeJpeg(300 + i % 40, i));
+      }
+      cloud.wobble = true;
+      final e2 = engine(cloud);
+      await e2.start();
+      expect(e2.snapshot.state, EngineState.finished, reason: 'nunca "Detenido": ${e2.snapshot.message}');
+      expect(e2.snapshot.remaining, greaterThan(0), reason: 'no dice "completa" con una lista dudosa');
       expect(e2.snapshot.message, isNot(contains('Todas tus fotos')));
       await e2.dispose();
+      cloud.wobble = false;
+      final e3 = engine(cloud);
+      await e3.start();
+      expect(e3.snapshot.state, EngineState.finished);
+      expect(ledger.migratedCount, 350);
+      expect(e3.snapshot.remaining, 0);
+      expect(e3.snapshot.message, contains('Todas tus fotos'));
+      await e3.dispose();
     });
 
     test('las que la migración ya borró de Google no cuentan como "lista incompleta"', () async {
@@ -241,4 +271,23 @@ void main() {
       await e2.dispose();
     });
   });
+}
+
+/// Lista inestable: cada conteo muestra una parte distinta y más chica.
+class _WobblyCloud extends TrashCloud {
+  bool wobble = false;
+  int _n = 0;
+  _WobblyCloud() : super(pageSize: 100);
+
+  @override
+  Future<CloudPage> listPage(String? cursor) async {
+    final page = await super.listPage(cursor);
+    if (!wobble) return page;
+    if (cursor == null) _n++;
+    final keep = page.items.where((i) => int.parse(i.id.substring(1)) % (2 + _n % 3) != 0).toList();
+    return CloudPage(keep, page.nextCursor);
+  }
+
+  @override
+  Future<CloudPage> listRecent(String? cursor) async => wobble ? const CloudPage([], null) : super.listRecent(cursor);
 }
