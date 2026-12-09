@@ -71,7 +71,7 @@ class GoogleDriveSource implements CloudSource {
   /// sesión del usuario (cabecera SAPISIDHASH, como hace la web de Drive). Prueba
   /// la API interna (v2internal) y la pública (v3) con las claves que la página trae,
   /// y recuerda la combinación que funcionó.
-  static const _listJs = r'''async (pageToken) => {
+  static const _listJs = r'''async (pageToken, learned) => {
   const ck = (n) => { const m = document.cookie.match(new RegExp('(?:^|; )' + n + '=([^;]+)')); return m ? m[1] : null; };
   const origin = location.origin;
   const sha1 = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -87,11 +87,12 @@ class GoogleDriveSource implements CloudSource {
   const authHeader = await auth();
   if (!authHeader) return JSON.stringify({ok: false, auth: false, error: 'sin sesión de Google en Drive'});
   const keys = [];
-  if (window.__giDriveCfg) keys.push(window.__giDriveCfg.key);
+  if (learned && learned.key) keys.push(learned.key);
+  if (window.__giDriveCfg && !keys.includes(window.__giDriveCfg.key)) keys.push(window.__giDriveCfg.key);
   const html = document.documentElement.innerHTML;
   for (const m of html.matchAll(/AIza[0-9A-Za-z_\-]{35}/g)) if (!keys.includes(m[0])) keys.push(m[0]);
   // La clave que usa la propia web de Drive va primero.
-  for (const k of ['AIzaSyC1qbk75NzWBvSaDh6KnsjjA9pIrP4lYIE', 'AIzaSyD_InbmSFufIEps5UAt2NmB_3LvBH3Sz_8', 'AIzaSyAy9VVXHSpS2IJpptzYtGbLP3-3_l0aBk4']) if (!keys.includes(k)) keys.unshift(k);
+  for (const k of ['AIzaSyC1qbk75NzWBvSaDh6KnsjjA9pIrP4lYIE', 'AIzaSyD_InbmSFufIEps5UAt2NmB_3LvBH3Sz_8']) if (!keys.includes(k)) keys.push(k);
   keys.push('');
   const q = "trashed = false and 'me' in owners and (mimeType contains 'image/' or mimeType contains 'video/')";
   const apis = [
@@ -108,11 +109,20 @@ class GoogleDriveSource implements CloudSource {
       if (key) u.searchParams.set('key', key);
       if (pageToken) u.searchParams.set('pageToken', pageToken);
       try {
-        const r = await fetch(u.toString(), {credentials: 'include', headers: {'Authorization': authHeader, 'X-Goog-AuthUser': '0', 'X-Origin': origin}});
+        // Con la clave de la web de Drive se copian sus mismas cabeceras; si no,
+        // se prueba con y sin X-Origin (Google lo rechaza a veces: "XD3").
+        const fromWeb = learned && learned.key === key && learned.headers;
+        const variants = fromWeb ? [Object.assign({}, learned.headers)] : [{'X-Goog-AuthUser': '0', 'X-Origin': origin}, {'X-Goog-AuthUser': '0'}];
+        let r = null;
+        for (const h of variants) {
+          h['Authorization'] = authHeader;
+          r = await fetch(u.toString(), {credentials: 'include', headers: h});
+          if (r.ok || r.status !== 400) break;
+        }
         if (!r.ok) {
           let body = '';
           try { body = (await r.text()).replace(/\s+/g, ' ').slice(0, 160); } catch (_) {}
-          errs.push(api.name + (key ? ' k..' + key.slice(-4) : ' sin clave') + ' HTTP ' + r.status + ' ' + body);
+          errs.push(api.name + (key ? ' k..' + key.slice(-4) : ' sin clave') + (learned && learned.key === key ? ' (de la web)' : '') + ' HTTP ' + r.status + ' ' + body.replace(/^.*?"message": ?"([^"]*)".*$/, '$1'));
           continue;
         }
         const j = await r.json();
@@ -126,7 +136,7 @@ class GoogleDriveSource implements CloudSource {
     }
   }
   const seen = {};
-  const summary = errs.filter(e => { const a = e.split(' ')[0]; if (seen[a]) return false; seen[a] = 1; return true; });
+  const summary = errs.filter(e => { const a = e.split(' HTTP')[0]; if (seen[a]) return false; seen[a] = 1; return true; }).map(e => e.slice(0, 150)).slice(0, 6);
   return JSON.stringify({ok: false, error: summary.join(' | ') + ' (' + errs.length + ' intentos)'});
 }''';
 
@@ -158,12 +168,64 @@ class GoogleDriveSource implements CloudSource {
     );
   }
 
+  /// Clave y cabeceras que usa la propia web de Drive (vistas al cargarla).
+  Map<String, Object?>? _learned;
+  bool _triedLearn = false;
+
+  /// Extrae de una petición de la web de Drive lo necesario para imitarla.
+  static Map<String, Object?>? learnFromRequest(String url, Map headers) {
+    final u = Uri.tryParse(url);
+    if (u == null || !u.host.endsWith('googleapis.com') && u.host != 'clients6.google.com') return null;
+    if (!u.path.contains('/drive/')) return null;
+    final key = u.queryParameters['key'];
+    if (key == null || key.isEmpty) return null;
+    final keep = <String, String>{};
+    headers.forEach((k, v) {
+      final n = '$k'.toLowerCase();
+      if (n.startsWith('x-goog-') || n == 'x-origin' || n == 'x-referer' || n == 'x-javascript-user-agent') keep['$k'] = '$v';
+    });
+    return {'key': key, 'host': u.host, 'headers': keep};
+  }
+
+  /// Recarga la pestaña de Drive mirando sus peticiones a la API de Drive.
+  Future<void> _learn(CdpConnection page) async {
+    _triedLearn = true;
+    final found = Completer<Map<String, Object?>>();
+    final sub = page.events.listen((e) {
+      if (e['method'] != 'Network.requestWillBeSent' || found.isCompleted) return;
+      final req = (e['params'] as Map?)?['request'] as Map?;
+      if (req == null) return;
+      final l = learnFromRequest('${req['url']}', (req['headers'] as Map?) ?? const {});
+      if (l != null) found.complete(l);
+    });
+    try {
+      await page.send('Network.enable');
+      await page.send('Page.reload', {});
+      _learned = await found.future.timeout(learnTimeout);
+    } catch (_) {
+      // Sin aprender: se prueban las claves conocidas.
+    } finally {
+      await sub.cancel();
+      // Esperar a que la página termine de cargar antes de usarla.
+      for (var i = 0; i < 40; i++) {
+        try {
+          final ok = await page.evaluate("document.readyState === 'complete' && /SAPISID=/.test(document.cookie)", timeout: const Duration(seconds: 5));
+          if (ok == true) break;
+        } catch (_) {}
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+    }
+  }
+
+  static Duration learnTimeout = const Duration(seconds: 25);
+
   @override
   Future<CloudPage> listPage(String? cursor) async {
     final page = await _ensurePage();
+    if (!_triedLearn && cursor == null) await _learn(page);
     Object? r;
     try {
-      r = await page.evaluate('($_listJs)(${jsonEncode(cursor)})');
+      r = await page.evaluate('($_listJs)(${jsonEncode(cursor)}, ${jsonEncode(_learned)})');
     } on CdpException catch (e) {
       _page = null;
       throw CloudAuthException('Se perdió la conexión con Chrome: $e');

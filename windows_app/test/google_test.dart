@@ -387,6 +387,25 @@ void driveTests() {
       expect(GoogleDriveSource.parseDate('0000:00:00 00:00:00'), isNull);
     });
 
+    test('aprende la clave y cabeceras de la propia web de Drive', () {
+      final l = GoogleDriveSource.learnFromRequest('https://clients6.google.com/drive/v2internal/files?q=x&key=AIzaWEB123', {
+        'Authorization': 'SAPISIDHASH 1_abc',
+        'X-Goog-AuthUser': '0',
+        'X-Origin': 'https://drive.google.com',
+        'X-Javascript-User-Agent': 'google-api-javascript-client/1.1.0',
+        'Cookie': 'secreto',
+      })!;
+      expect(l['key'], 'AIzaWEB123');
+      final h = l['headers'] as Map;
+      expect(h['X-Origin'], 'https://drive.google.com');
+      expect(h['X-Javascript-User-Agent'], isNotNull);
+      expect(h.containsKey('Authorization'), isFalse, reason: 'la firma se rehace en cada petición');
+      expect(h.containsKey('Cookie'), isFalse);
+      expect(GoogleDriveSource.learnFromRequest('https://clients6.google.com/drive/v2internal/files?q=x', const {}), isNull, reason: 'sin clave');
+      expect(GoogleDriveSource.learnFromRequest('https://photos.google.com/x?key=AIza1', const {}), isNull);
+      expect(GoogleDriveSource.learnFromRequest('https://clients6.google.com/batch/drive/v2internal?key=AIzaB', const {})!['key'], 'AIzaB');
+    });
+
     test('descarga desde los enlaces de Drive y nunca borra', () async {
       final uris = GoogleDriveSource.downloadUris('a b');
       expect(uris.first.host, 'drive.usercontent.google.com');

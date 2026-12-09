@@ -2,7 +2,7 @@
 ; Compilar:  ISCC.exe galeria_infinite.iss   (después de `flutter build windows --release`)
 
 #define AppName "Inf Gallery"
-#define AppVersion "1.8.0"
+#define AppVersion "1.8.1"
 #define AppExe "galeria_infinite_pc.exe"
 #define BuildDir "..\build\windows\x64\runner\Release"
 
