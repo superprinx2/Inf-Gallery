@@ -1,3 +1,4 @@
+import 'package:aves/theme/themes.dart';
 import 'package:flutter/material.dart';
 
 import 'sync_page.dart' show GiColors;
@@ -35,8 +36,4 @@ class GiIconBadge extends StatelessWidget {
 }
 
 /// Color de las tarjetas de Inf Gallery (un poco más claro que el fondo).
-Color giCardColor(BuildContext context) {
-  final theme = Theme.of(context);
-  final dark = theme.brightness == Brightness.dark;
-  return Color.alphaBlend(dark ? Colors.white.withValues(alpha: .06) : Colors.black.withValues(alpha: .04), theme.scaffoldBackgroundColor);
-}
+Color giCardColor(BuildContext context) => Themes.secondLayerColor(context);

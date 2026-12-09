@@ -197,11 +197,9 @@ class GiUpdateTile extends StatelessWidget {
           GiUpdateState.idle => 'Se revisa sola al abrir la app',
         };
         final ok = u.state == GiUpdateState.upToDate;
-        return Card(
-          elevation: 0,
+        return Container(
           margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-          color: giCardColor(context),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          decoration: BoxDecoration(color: giCardColor(context), borderRadius: BorderRadius.circular(20)),
           child: ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             leading: const GiIconBadge(icon: Icons.system_update_alt_rounded, gradient: GiColors.gradient),
