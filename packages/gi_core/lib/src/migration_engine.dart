@@ -267,7 +267,7 @@ class MigrationEngine {
     this.backoffBase = Duration.zero,
   }) {
     _p = EngineProgress(
-      migrated: ledger.migratedCount,
+      migrated: idPrefix == 'gp:' ? ledger.migratedCount : ledger.records.where((r) => r.id.startsWith(idPrefix) && (r.status == ItemStatus.kept || r.status == ItemStatus.deleted)).length,
       bytes: ledger.totalBytesSaved,
     );
   }
@@ -536,7 +536,10 @@ class MigrationEngine {
   Duration refreshEvery = const Duration(minutes: 30);
   final Stopwatch _sinceRefresh = Stopwatch();
 
-  File get _countFile => File(p.join(layout.root, Ledger.folderName, 'conteo.json'));
+  /// Archivos propios de esta fuente (Google Fotos usa los nombres de siempre).
+  String get _suffix => idPrefix == 'gp:' ? '' : '_${idPrefix.replaceAll(RegExp(r'[^a-z0-9]'), '')}';
+  File get _countFile => File(p.join(layout.root, Ledger.folderName, 'conteo$_suffix.json'));
+  Iterable<LedgerRecord> get _mine => ledger.records.where((r) => r.id.startsWith(idPrefix));
 
   /// Cuántas fotos tuyas debería haber en Google según el último conteo bueno,
   /// descontando las que Inf Gallery borró desde entonces.
@@ -546,7 +549,7 @@ class MigrationEngine {
       final j = jsonDecode(_countFile.readAsStringSync()) as Map;
       final owned = (j['owned'] as num).toInt();
       final at = DateTime.parse(j['at'] as String);
-      final removed = deleteMode == DeleteMode.keep ? 0 : ledger.records.where((r) => r.status == ItemStatus.deleted && r.time.isAfter(at)).length;
+      final removed = deleteMode == DeleteMode.keep ? 0 : _mine.where((r) => r.status == ItemStatus.deleted && r.time.isAfter(at)).length;
       final e = owned - removed;
       return e > 0 ? e : null;
     } catch (_) {
@@ -706,11 +709,11 @@ class MigrationEngine {
   Future<void> _writeDiagnostics(String reason) async {
     try {
       final byStatus = <String, int>{};
-      for (final r in ledger.records) {
+      for (final r in _mine) {
         byStatus[r.status.name] = (byStatus[r.status.name] ?? 0) + 1;
       }
-      final failed = ledger.records.where((r) => r.status == ItemStatus.failed && r.error != null).toList()..sort((a, b) => b.time.compareTo(a.time));
-      final f = File('${layout.root}${Platform.pathSeparator}${Ledger.folderName}${Platform.pathSeparator}diagnostico.txt');
+      final failed = _mine.where((r) => r.status == ItemStatus.failed && r.error != null).toList()..sort((a, b) => b.time.compareTo(a.time));
+      final f = File('${layout.root}${Platform.pathSeparator}${Ledger.folderName}${Platform.pathSeparator}diagnostico$_suffix.txt');
       await f.parent.create(recursive: true);
       await f.writeAsString([
         'Inf Gallery — informe de la última pasada (${DateTime.now()})',
@@ -868,7 +871,8 @@ class MigrationEngine {
   /// — solo si la copia local sigue existiendo y su huella coincide.
   Future<void> _finishPendingDeletes() async {
     // Una vez por sesión se reintenta cada borrado pendiente (la copia local ya existe).
-    final pending = ledger.withStatus(ItemStatus.saved).toList();
+    // Solo los de esta fuente (Drive nunca toca lo pendiente de Google Fotos).
+    final pending = ledger.withStatus(ItemStatus.saved).where((r) => r.id.startsWith(idPrefix)).toList();
     if (pending.isEmpty) return;
     _addLog('Retomando ${pending.length} borrado(s) pendiente(s) de la sesión anterior');
     for (final rec in pending) {

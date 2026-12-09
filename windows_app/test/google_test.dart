@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galeria_infinite_pc/google/cdp.dart';
 import 'package:galeria_infinite_pc/google/chrome_launcher.dart';
+import 'package:galeria_infinite_pc/google/google_drive_source.dart';
 import 'package:galeria_infinite_pc/google/google_photos_source.dart';
 import 'package:gi_core/gi_core.dart';
 
@@ -47,6 +48,7 @@ class _FakeLibrary {
 }
 
 void main() {
+  driveTests();
   group('Paginación de la biblioteca (más de 500 fotos)', () {
     test('sin identificador de página: continúa por fecha y trae todas', () {
       expect(_FakeLibrary(1234).readAll().length, 1234);
@@ -361,6 +363,39 @@ void main() {
       final tries = g.log.length;
       await expectLater(g.deletePermanently([a]), throwsStateError);
       expect(g.log.length, tries, reason: 'no vuelve a probar en la misma sesión');
+    });
+  });
+}
+
+void driveTests() {
+  group('Google Drive (lista)', () {
+    test('lee imágenes y videos con nombre, tamaño y fecha de la foto', () {
+      final a = GoogleDriveSource.parseFile({'id': 'x1', 'name': 'Playa.JPG', 'mime': 'image/jpeg', 'size': '2048', 'taken': '2019:05:01 12:30:00', 'created': '2021-01-01T00:00:00Z'})!;
+      expect(a.id, 'x1');
+      expect(a.fileName, 'Playa.JPG');
+      expect(a.size, 2048);
+      expect(a.taken, DateTime(2019, 5, 1, 12, 30));
+      final v = GoogleDriveSource.parseFile({'id': 'v1', 'name': 'clip.mp4', 'mime': 'video/mp4', 'size': 99, 'created': '2020-02-03T04:05:06Z'})!;
+      expect(v.taken!.toUtc(), DateTime.utc(2020, 2, 3, 4, 5, 6));
+    });
+
+    test('ignora documentos, carpetas y datos raros', () {
+      expect(GoogleDriveSource.parseFile({'id': 'd', 'name': 'a.pdf', 'mime': 'application/pdf'}), isNull);
+      expect(GoogleDriveSource.parseFile({'id': 'f', 'name': 'Fotos', 'mime': 'application/vnd.google-apps.folder'}), isNull);
+      expect(GoogleDriveSource.parseFile({'name': 'sin id.jpg', 'mime': 'image/jpeg'}), isNull);
+      expect(GoogleDriveSource.parseFile('basura'), isNull);
+      expect(GoogleDriveSource.parseDate('0000:00:00 00:00:00'), isNull);
+    });
+
+    test('descarga desde los enlaces de Drive y nunca borra', () async {
+      final uris = GoogleDriveSource.downloadUris('a b');
+      expect(uris.first.host, 'drive.usercontent.google.com');
+      expect(uris.first.queryParameters['id'], 'a b');
+      expect(uris.first.queryParameters['confirm'], 't');
+      final d = GoogleDriveSource(port: 1);
+      expect(d.canDeletePermanently, isFalse);
+      await expectLater(d.trash([const CloudItem(id: 'x')]), throwsUnsupportedError);
+      await d.dispose();
     });
   });
 }

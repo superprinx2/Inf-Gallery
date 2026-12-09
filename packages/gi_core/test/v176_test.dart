@@ -271,6 +271,36 @@ void main() {
       await e2.dispose();
     });
   });
+
+  group('Google Drive junto a Google Fotos', () {
+    test('el motor de Drive (solo copiar) nunca toca lo pendiente de borrar de Google Fotos ni su conteo', () async {
+      final photos = TrashCloud(pageSize: 100);
+      for (var i = 0; i < 20; i++) {
+        photos.add('p$i', fakeJpeg(300 + i, i));
+      }
+      final pe = MigrationEngine(source: photos, ledger: ledger, layout: DestinationLayout(dir.path, FolderLayout.yearMonth), deleteMode: DeleteMode.trash, backoffBase: const Duration(milliseconds: 1));
+      photos.failingTrash.add('p3'); // queda "guardada, falta borrar"
+      await pe.start();
+      await pe.dispose();
+      expect(ledger['gp:p3']?.status, ItemStatus.saved);
+      final photosCount = File(p.join(dir.path, Ledger.folderName, 'conteo.json')).readAsStringSync();
+
+      final drv = TrashCloud(pageSize: 100);
+      for (var i = 0; i < 15; i++) {
+        drv.add('d$i', fakeJpeg(500 + i, 100 + i));
+      }
+      final de = MigrationEngine(source: drv, ledger: ledger, layout: DestinationLayout(dir.path, FolderLayout.yearMonth), deleteMode: DeleteMode.keep, idPrefix: 'gd:', backoffBase: const Duration(milliseconds: 1));
+      await de.start();
+      expect(de.snapshot.state, EngineState.finished, reason: de.snapshot.message);
+      expect(de.snapshot.googleTotal, 15);
+      expect(ledger.records.where((r) => r.id.startsWith('gd:') && r.status == ItemStatus.kept).length, 15);
+      expect(drv.trashed, isEmpty, reason: 'de Drive no se borra nada');
+      expect(ledger['gp:p3']?.status, ItemStatus.saved, reason: 'Drive no marca como "conservada" una foto de Google Fotos pendiente de borrar');
+      expect(File(p.join(dir.path, Ledger.folderName, 'conteo.json')).readAsStringSync(), photosCount);
+      expect(File(p.join(dir.path, Ledger.folderName, 'conteo_gd.json')).existsSync(), isTrue);
+      await de.dispose();
+    });
+  });
 }
 
 /// Lista inestable: cada conteo muestra una parte distinta y más chica.

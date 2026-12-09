@@ -18,6 +18,37 @@ Uint8List jpeg(int size, int seed) {
 }
 
 /// Google Fotos falso para probar la interfaz sin internet.
+/// Google Drive simulado: imágenes y videos con nombre, tamaño y fecha.
+class FakeDrive implements CloudSource {
+  final Map<String, Uint8List> files = {};
+  final Set<String> trashed = {};
+  int listed = 0;
+  void add(int n) {
+    for (var i = 0; i < n; i++) {
+      files['d${files.length}'] = jpeg(600 + i, 500 + files.length);
+    }
+  }
+
+  @override
+  Future<CloudPage> listPage(String? cursor) async {
+    listed++;
+    return CloudPage([
+      for (final e in files.entries) CloudItem(id: e.key, fileName: 'DRIVE_${e.key}.jpg', size: e.value.length, taken: DateTime(2019, 5, 1)),
+    ], null);
+  }
+
+  @override
+  Future<List<CloudItem>> resolve(List<CloudItem> items) async => items;
+  @override
+  Future<void> download(CloudItem item, File target, {void Function(int, int?)? onProgress, CancelToken? cancel}) async => target.writeAsBytes(files[item.id]!);
+  @override
+  Future<void> trash(List<CloudItem> items) async => trashed.addAll(items.map((e) => e.id));
+  @override
+  Future<void> deletePermanently(List<CloudItem> items) async => trashed.addAll(items.map((e) => e.id));
+  @override
+  bool get canDeletePermanently => false;
+}
+
 class FakeGoogle implements GoogleConnector {
   GoogleConnState state = GoogleConnState.disconnected;
   String? account;
@@ -133,6 +164,7 @@ class FakeGoogle implements GoogleConnector {
 void main() {
   late Directory tmp;
   late FakeGoogle google;
+  late FakeDrive drive;
   late AppController controller;
   late MemorySettings settings;
   String? nextPick;
@@ -153,10 +185,12 @@ void main() {
     await tester.runAsync(() async {
       tmp = await Directory.systemTemp.createTemp('gi_ui');
       google = FakeGoogle();
+      drive = FakeDrive();
       settings = MemorySettings();
       controller = AppController(
         settings: settings,
         google: google,
+        drive: drive,
         enableDiscovery: false,
         preferredPort: 0,
         watchInterval: const Duration(minutes: 10),
@@ -431,6 +465,42 @@ void main() {
     await tester.tap(find.byKey(const Key('btnCloseSettings')));
     await pumpFor(tester);
     expect(find.byKey(const Key('btnCloseSettings')), findsNothing);
+    await shutdown(tester);
+  });
+
+  testWidgets('Google Drive: tras Google Fotos copia sus imágenes y videos solo, sin borrar nada de Drive', (tester) async {
+    await boot(tester);
+    google.add(3);
+    drive.add(4);
+    google.state = GoogleConnState.loggedIn;
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'DR'));
+      await controller.connectGoogle();
+    });
+    await tester.pump();
+    expect(find.byKey(const Key('driveStatus')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('btnStart')));
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
+    expect(google.trashed.length, 3);
+    // La revisión automática arranca Drive cuando Google Fotos ya no está bajando.
+    await tester.runAsync(() => controller.refreshGoogleForTest());
+    await waitUntil(tester, () => controller.driveProgress.state == EngineState.finished);
+    expect(controller.driveProgress.googleTotal, 4);
+    expect(controller.ledger!.records.where((r) => r.id.startsWith('gd:') && r.status == ItemStatus.kept).length, 4);
+    expect(drive.trashed, isEmpty, reason: 'de Drive nunca se borra nada');
+    expect(find.textContaining('Al día: tus 4 fotos y videos de Drive'), findsOneWidget);
+    expect(File(p.join(tmp.path, 'DR', '2019', '05-Mayo', 'DRIVE_d0.jpg')).existsSync(), isTrue);
+    // No vuelve a revisar Drive enseguida.
+    final listed = drive.listed;
+    await tester.runAsync(() => controller.refreshGoogleForTest());
+    await tester.pump();
+    expect(drive.listed, listed);
+    // Se puede apagar.
+    await tester.ensureVisible(find.byKey(const Key('switchDrive')));
+    await tester.tap(find.byKey(const Key('switchDrive')));
+    await tester.pump();
+    expect(controller.includeDrive, isFalse);
+    expect(settings.data['includeDrive'], 'false');
     await shutdown(tester);
   });
 

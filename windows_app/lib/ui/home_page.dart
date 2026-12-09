@@ -481,7 +481,76 @@ class _MigrationColumn extends StatelessWidget {
         _GoogleCard(controller: c),
         const SizedBox(height: 22),
         _ProgressCard(controller: c, onError: (m) => _snack(context, m, error: true)),
+        if (c.drive != null) ...[
+          const SizedBox(height: 22),
+          _DriveCard(controller: c, onError: (m) => _snack(context, m, error: true)),
+        ],
       ],
+    );
+  }
+}
+
+/// Google Drive: también se copian sus imágenes y videos (Drive nunca se borra).
+class _DriveCard extends StatelessWidget {
+  final AppController controller;
+  final void Function(String) onError;
+  const _DriveCard({required this.controller, required this.onError});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final p = c.driveProgress;
+    final running = c.isDriveRunning;
+    final (text, color) = switch (p.state) {
+      _ when !c.includeDrive => ('Desactivado: solo se copia Google Fotos.', GiColors.textDim),
+      EngineState.running when p.counting => ('Contando tus fotos y videos de Drive… ${p.googleTotal}', GiColors.cyan),
+      EngineState.running => ('Copiando de Drive: faltan ${p.remaining} de ${p.googleTotal}', GiColors.cyan),
+      EngineState.pausing || EngineState.paused => ('En pausa', GiColors.amber),
+      EngineState.finished when p.remaining > 0 => ('Quedan ${p.remaining} por copiar; se reintenta sola', GiColors.amber),
+      EngineState.finished => ('Al día: tus ${p.googleTotal} fotos y videos de Drive están en la laptop', GiColors.green),
+      EngineState.needsLogin => ('Necesita tu sesión de Google en la ventana de Chrome', GiColors.amber),
+      EngineState.error => ('No se pudo leer Drive: ${p.message ?? ''} (se reintenta en 15 min)', GiColors.red),
+      EngineState.idle => (c.isMigrating ? 'Empieza cuando termine Google Fotos.' : 'Listo: copiará tus fotos y videos de Drive.', GiColors.textDim),
+    };
+    final total = p.googleTotal;
+    final done = total == 0 ? 0.0 : ((total - p.remaining) / total).clamp(0.0, 1.0);
+    return StepCard(
+      title: 'Google Drive',
+      icon: Icons.add_to_drive_rounded,
+      done: p.state == EngineState.finished && p.remaining == 0 && total > 0,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('También copio las imágenes y videos que tienes en Google Drive (solo los tuyos). De Drive no se borra nada.',
+            style: TextStyle(color: GiColors.textDim, fontSize: 12.5)),
+        const SizedBox(height: 10),
+        Text(text, key: const Key('driveStatus'), style: TextStyle(fontWeight: FontWeight.w700, color: color)),
+        if (running || total > 0) ...[
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(minHeight: 8, value: p.counting ? null : done, color: GiColors.cyan, backgroundColor: Colors.white10),
+          ),
+          const SizedBox(height: 6),
+          Text('${p.migrated} copiadas desde Drive', style: const TextStyle(color: GiColors.textDim, fontSize: 12)),
+        ],
+        const SizedBox(height: 10),
+        Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          FilledButton.icon(
+            key: const Key('btnDriveNow'),
+            onPressed: running || !c.includeDrive
+                ? null
+                : () async {
+                    final err = await c.startDrive();
+                    if (err != null) onError(err);
+                  },
+            icon: const Icon(Icons.cloud_download_rounded),
+            label: const Text('Copiar de Drive ahora'),
+          ),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Incluir Drive'),
+            Switch(key: const Key('switchDrive'), value: c.includeDrive, onChanged: (v) => c.setIncludeDrive(v)),
+          ]),
+        ]),
+      ]),
     );
   }
 }

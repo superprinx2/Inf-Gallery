@@ -1,0 +1,282 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:gi_core/gi_core.dart';
+
+import 'cdp.dart';
+import 'chrome_launcher.dart';
+
+/// Fuente "Google Drive": todas las imágenes y videos TUYOS de tu Drive (no los
+/// que otros compartieron contigo ni la papelera), con la misma ventana de Chrome
+/// en la que iniciaste sesión para Google Fotos.
+///
+/// Solo copia: nunca borra nada de Drive.
+class GoogleDriveSource implements CloudSource {
+  final int port;
+  final CdpBrowser _browser;
+  CdpConnection? _page;
+  String? _userAgent;
+  final HttpClient _http = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 20)
+    ..idleTimeout = const Duration(seconds: 30);
+
+  /// Huella MD5 que Drive informa de cada archivo (para verificar la descarga).
+  final Map<String, String> _md5 = {};
+
+  GoogleDriveSource({this.port = ChromeLauncher.debugPort}) : _browser = CdpBrowser(port) {
+    _http.autoUncompress = false;
+  }
+
+  static const driveUrl = 'https://drive.google.com/drive/my-drive';
+
+  Future<void> dispose() async {
+    await _page?.close();
+    _browser.close();
+    _http.close(force: true);
+  }
+
+  Future<CdpConnection> _ensurePage() async {
+    final existing = _page;
+    if (existing != null && !existing.isClosed) return existing;
+    if (!await _browser.isAlive()) throw const CloudAuthException('Abre Google con el botón "Conectar Google Fotos"');
+    _userAgent ??= await _browser.userAgent();
+    bool isDrive(CdpTarget t) => t.type == 'page' && t.url.startsWith('https://drive.google.com');
+    var targets = (await _browser.targets()).where(isDrive).toList();
+    if (targets.isEmpty) {
+      await _browser.newTab(driveUrl);
+      for (var i = 0; i < 20 && targets.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        targets = (await _browser.targets()).where(isDrive).toList();
+      }
+    }
+    if (targets.isEmpty || targets.first.wsUrl == null) {
+      throw const CloudAuthException('No se pudo abrir Google Drive en la ventana de Chrome. Revisa que tu sesión de Google siga iniciada.');
+    }
+    final conn = await CdpConnection.connect(targets.first.wsUrl!);
+    _page = conn;
+    // Esperar a que la página de Drive cargue (y tenga la sesión).
+    for (var i = 0; i < 40; i++) {
+      try {
+        final ok = await conn.evaluate("document.readyState === 'complete' && /SAPISID=/.test(document.cookie)", timeout: const Duration(seconds: 5));
+        if (ok == true) break;
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return conn;
+  }
+
+  /// Lista una página de Drive desde la propia página de drive.google.com, con la
+  /// sesión del usuario (cabecera SAPISIDHASH, como hace la web de Drive). Prueba
+  /// la API interna (v2internal) y la pública (v3) con las claves que la página trae,
+  /// y recuerda la combinación que funcionó.
+  static const _listJs = r'''async (pageToken) => {
+  const ck = (n) => { const m = document.cookie.match(new RegExp('(?:^|; )' + n + '=([^;]+)')); return m ? m[1] : null; };
+  const origin = location.origin;
+  const sha1 = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const auth = async () => {
+    const ts = Math.floor(Date.now() / 1000);
+    const parts = [];
+    for (const [cookie, label] of [['SAPISID', 'SAPISIDHASH'], ['__Secure-1PAPISID', 'SAPISID1PHASH'], ['__Secure-3PAPISID', 'SAPISID3PHASH']]) {
+      const v = ck(cookie);
+      if (v) parts.push(label + ' ' + ts + '_' + await sha1(ts + ' ' + v + ' ' + origin));
+    }
+    return parts.join(' ');
+  };
+  const authHeader = await auth();
+  if (!authHeader) return JSON.stringify({ok: false, auth: false, error: 'sin sesión de Google en Drive'});
+  const keys = [];
+  if (window.__giDriveCfg) keys.push(window.__giDriveCfg.key);
+  const html = document.documentElement.innerHTML;
+  for (const m of html.matchAll(/AIza[0-9A-Za-z_\-]{35}/g)) if (!keys.includes(m[0])) keys.push(m[0]);
+  for (const k of ['AIzaSyD_InbmSFufIEps5UAt2NmB_3LvBH3Sz_8', 'AIzaSyAy9VVXHSpS2IJpptzYtGbLP3-3_l0aBk4']) if (!keys.includes(k)) keys.push(k);
+  const q = "trashed = false and 'me' in owners and (mimeType contains 'image/' or mimeType contains 'video/')";
+  const apis = [
+    {name: 'v2internal', url: 'https://clients6.google.com/drive/v2internal/files', params: {q, maxResults: '1000', spaces: 'drive', fields: 'nextPageToken,items(id,title,mimeType,fileSize,md5Checksum,createdDate,modifiedDate,imageMediaMetadata(date))'}, list: 'items'},
+    {name: 'v3', url: 'https://clients6.google.com/drive/v3/files', params: {q, pageSize: '1000', spaces: 'drive', fields: 'nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,imageMediaMetadata(time))'}, list: 'files'},
+  ];
+  const order = window.__giDriveCfg ? apis.filter(a => a.name === window.__giDriveCfg.api).concat(apis.filter(a => a.name !== window.__giDriveCfg.api)) : apis;
+  let last = '';
+  for (const api of order) {
+    for (const key of keys.slice(0, 6)) {
+      const u = new URL(api.url);
+      for (const [k, v] of Object.entries(api.params)) u.searchParams.set(k, v);
+      u.searchParams.set('key', key);
+      if (pageToken) u.searchParams.set('pageToken', pageToken);
+      try {
+        const r = await fetch(u.toString(), {credentials: 'include', headers: {'Authorization': authHeader, 'X-Goog-AuthUser': '0', 'X-Origin': origin}});
+        if (r.status === 401) { last = api.name + ' 401'; continue; }
+        if (!r.ok) { last = api.name + ' HTTP ' + r.status; continue; }
+        const j = await r.json();
+        window.__giDriveCfg = {api: api.name, key};
+        const raw = j[api.list] || [];
+        const files = raw.map(f => api.name === 'v3'
+          ? {id: f.id, name: f.name, mime: f.mimeType, size: f.size, md5: f.md5Checksum, taken: (f.imageMediaMetadata || {}).time || null, created: f.createdTime || f.modifiedTime || null}
+          : {id: f.id, name: f.title, mime: f.mimeType, size: f.fileSize, md5: f.md5Checksum, taken: (f.imageMediaMetadata || {}).date || null, created: f.createdDate || f.modifiedDate || null});
+        return JSON.stringify({ok: true, api: api.name, files, next: j.nextPageToken || null});
+      } catch (e) { last = api.name + ' ' + e; }
+    }
+  }
+  return JSON.stringify({ok: false, error: last});
+}''';
+
+  /// Fecha "2019:05:01 12:30:00" (EXIF) o ISO de Drive.
+  static DateTime? parseDate(Object? v) {
+    if (v is! String || v.isEmpty) return null;
+    final exif = RegExp(r'^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})').firstMatch(v);
+    if (exif != null) {
+      final n = [for (var i = 1; i <= 6; i++) int.parse(exif.group(i)!)];
+      if (n[0] < 1900) return null;
+      return DateTime(n[0], n[1], n[2], n[3], n[4], n[5]);
+    }
+    return DateTime.tryParse(v)?.toLocal();
+  }
+
+  /// Convierte un archivo de la lista de Drive (ya normalizado por [_listJs]).
+  static CloudItem? parseFile(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'], name = raw['name'];
+    if (id is! String || name is! String || id.isEmpty) return null;
+    final mime = raw['mime'] as String? ?? '';
+    if (!mime.startsWith('image/') && !mime.startsWith('video/')) return null;
+    final size = int.tryParse('${raw['size'] ?? ''}');
+    return CloudItem(
+      id: id,
+      fileName: name,
+      size: size != null && size > 0 ? size : null,
+      taken: parseDate(raw['taken']) ?? parseDate(raw['created']),
+    );
+  }
+
+  @override
+  Future<CloudPage> listPage(String? cursor) async {
+    final page = await _ensurePage();
+    Object? r;
+    try {
+      r = await page.evaluate('($_listJs)(${jsonEncode(cursor)})');
+    } on CdpException catch (e) {
+      _page = null;
+      throw CloudAuthException('Se perdió la conexión con Chrome: $e');
+    }
+    if (r is! String) throw StateError('Respuesta inesperada de Google Drive');
+    final j = jsonDecode(r) as Map;
+    if (j['auth'] == false) throw const CloudAuthException('Inicia sesión con Google en la ventana de Chrome para ver tu Drive');
+    if (j['ok'] != true) throw StateError('Google Drive no respondió (${j['error']})');
+    final items = <CloudItem>[];
+    for (final f in (j['files'] as List? ?? const [])) {
+      final it = parseFile(f);
+      if (it == null) continue;
+      final md5v = (f as Map)['md5'];
+      if (md5v is String && md5v.length == 32) _md5[it.id] = md5v.toLowerCase();
+      items.add(it);
+    }
+    final next = j['next'];
+    return CloudPage(items, next is String && next.isNotEmpty && next != cursor ? next : null);
+  }
+
+  /// Ya viene con nombre, tamaño y fecha.
+  @override
+  Future<List<CloudItem>> resolve(List<CloudItem> items) async => items;
+
+  Future<String> _cookieHeaderFor(String url) async {
+    final page = await _ensurePage();
+    final r = await page.send('Network.getCookies', {
+      'urls': [url]
+    });
+    final cookies = (r['cookies'] as List?) ?? const [];
+    return cookies.whereType<Map>().map((c) => '${c['name']}=${c['value']}').join('; ');
+  }
+
+  /// Enlaces de descarga del original (el segundo es el de siempre de Drive).
+  static List<Uri> downloadUris(String id) => [
+        Uri.parse('https://drive.usercontent.google.com/download?id=${Uri.encodeQueryComponent(id)}&export=download&authuser=0&confirm=t'),
+        Uri.parse('https://drive.google.com/uc?id=${Uri.encodeQueryComponent(id)}&export=download&confirm=t'),
+      ];
+
+  @override
+  Future<void> download(CloudItem item, File target, {void Function(int received, int? total)? onProgress, CancelToken? cancel}) async {
+    Object? lastError;
+    for (final start in downloadUris(item.id)) {
+      try {
+        await _downloadFrom(start, item, target, onProgress: onProgress, cancel: cancel);
+        final want = _md5[item.id];
+        if (want != null) {
+          final got = (await md5.bind(target.openRead()).first).toString();
+          if (got != want) throw StateError('La copia de Drive no coincide con el original (MD5)');
+        }
+        return;
+      } on CancelledException {
+        rethrow;
+      } on CloudAuthException catch (e) {
+        lastError = e;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (lastError is CloudAuthException) throw lastError;
+    throw StateError('No se pudo bajar ${item.fileName ?? item.id} de Drive: $lastError');
+  }
+
+  Future<void> _downloadFrom(Uri uri, CloudItem item, File target, {void Function(int, int?)? onProgress, CancelToken? cancel}) async {
+    HttpClientResponse? res;
+    for (var hop = 0; hop < 8; hop++) {
+      final req = await _http.getUrl(uri);
+      req.followRedirects = false;
+      req.headers.set(HttpHeaders.userAgentHeader, _userAgent ?? 'Mozilla/5.0');
+      final cookie = await _cookieHeaderFor(uri.toString());
+      if (cookie.isNotEmpty) req.headers.set(HttpHeaders.cookieHeader, cookie);
+      final r = await req.close();
+      if (r.isRedirect || (r.statusCode >= 300 && r.statusCode < 400)) {
+        final loc = r.headers.value(HttpHeaders.locationHeader);
+        await r.drain<void>();
+        if (loc == null) throw StateError('Redirección sin destino');
+        uri = uri.resolve(loc);
+        if (uri.host == 'accounts.google.com') throw const CloudAuthException('Google Drive pidió iniciar sesión de nuevo');
+        continue;
+      }
+      res = r;
+      break;
+    }
+    if (res == null) throw StateError('Demasiadas redirecciones');
+    if (res.statusCode == 401 || res.statusCode == 403) {
+      await res.drain<void>();
+      throw StateError('Drive rechazó la descarga (HTTP ${res.statusCode})');
+    }
+    if (res.statusCode != 200) {
+      await res.drain<void>();
+      throw StateError('Descarga fallida (HTTP ${res.statusCode})');
+    }
+    if ((res.headers.contentType?.mimeType ?? '').startsWith('text/html')) {
+      await res.drain<void>();
+      throw StateError('Drive respondió una página en vez del archivo');
+    }
+    final total = res.contentLength > 0 ? res.contentLength : item.size;
+    final sink = target.openWrite();
+    var received = 0;
+    try {
+      await for (final chunk in res.timeout(const Duration(seconds: 60))) {
+        if (cancel?.isCancelled ?? false) throw const CancelledException();
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+    if (res.contentLength > 0 && received != res.contentLength) {
+      throw StateError('Descarga incompleta ($received de ${res.contentLength} bytes)');
+    }
+  }
+
+  /// Drive solo se copia: nunca se borra nada de ahí.
+  @override
+  Future<void> trash(List<CloudItem> items) async => throw UnsupportedError('Inf Gallery no borra nada de Google Drive');
+
+  @override
+  Future<void> deletePermanently(List<CloudItem> items) async => throw UnsupportedError('Inf Gallery no borra nada de Google Drive');
+
+  @override
+  bool get canDeletePermanently => false;
+}

@@ -65,7 +65,11 @@ class AppController extends ChangeNotifier implements SyncHost {
     this.autoStartWriter,
     this.firewallChecker,
     this.firewallFixer,
+    this.drive,
   });
+
+  /// Google Drive (solo copia sus imágenes y videos; nunca borra de Drive).
+  final CloudSource? drive;
 
   /// Revisa / arregla la regla del Firewall de Windows (inyectable en pruebas).
   final Future<bool> Function()? firewallChecker;
@@ -237,6 +241,7 @@ class AppController extends ChangeNotifier implements SyncHost {
     await settings.setString('token', _token);
     folderLayout = FolderLayoutX.parse(settings.getString('layout'));
     autoWatch = settings.getString('autoWatch') != 'false';
+    includeDrive = settings.getString('includeDrive') != 'false';
     if (autoStartReader != null) {
       try {
         autoStart = await autoStartReader!();
@@ -329,6 +334,7 @@ class AppController extends ChangeNotifier implements SyncHost {
         }
         await _maybeResume();
         await _maybeWatch();
+        await _maybeDrive();
       }
       _notify();
     } catch (_) {
@@ -341,7 +347,7 @@ class AppController extends ChangeNotifier implements SyncHost {
   /// laptop), la retoma sola donde se quedó. Si falló por internet o sesión, lo
   /// vuelve a intentar cada 10 minutos.
   Future<void> _maybeResume() async {
-    if (!willResume || destinationRoot == null || isMigrating || _watchRunning) return;
+    if (!willResume || destinationRoot == null || isMigrating || _watchRunning || isDriveRunning) return;
     if (progress.state == EngineState.paused || progress.state == EngineState.pausing) return;
     if (_lastResumeAttempt != null && DateTime.now().difference(_lastResumeAttempt!) < resumeDelay) return;
     if (googleState == GoogleConnState.disconnected && settings.getString('googleEverLoggedIn') == '1') {
@@ -412,6 +418,80 @@ class AppController extends ChangeNotifier implements SyncHost {
       fixingFirewall = false;
       _notify();
     }
+  }
+
+  // ------------------------------------------------------------ Google Drive
+
+  /// Copiar también las imágenes y videos de Google Drive.
+  bool includeDrive = true;
+  MigrationEngine? _driveEngine;
+  StreamSubscription<EngineProgress>? _driveSub;
+  EngineProgress driveProgress = const EngineProgress();
+  bool get isDriveRunning => _driveEngine?.isRunning ?? false;
+
+  /// Cada cuánto se vuelve a revisar Drive cuando ya está al día.
+  static Duration driveInterval = const Duration(hours: 6);
+
+  Future<void> setIncludeDrive(bool v) async {
+    includeDrive = v;
+    await settings.setString('includeDrive', v ? 'true' : 'false');
+    if (!v) _driveEngine?.pause();
+    _notify();
+  }
+
+  /// Baja de Google Drive lo que todavía no está en la laptop.
+  Future<String?> startDrive() async {
+    if (drive == null) return 'Google Drive no está disponible.';
+    if (destinationRoot == null || _ledger == null) return 'Primero elige la carpeta donde se guardarán tus fotos.';
+    if (googleState != GoogleConnState.loggedIn) return 'Primero conecta Google e inicia sesión.';
+    if (isDriveRunning) return null;
+    _driveEngine ??= MigrationEngine(
+      source: drive!,
+      ledger: _ledger!,
+      layout: DestinationLayout(destinationRoot!, folderLayout),
+      deleteMode: DeleteMode.keep,
+      idPrefix: 'gd:',
+      freeBytes: () async => SystemInfo.freeBytes(destinationRoot!),
+      concurrency: concurrency == 0 ? 10 : concurrency.clamp(1, 10),
+      findExisting: _findExisting,
+      onSaved: _saveMetadata,
+      backoffBase: backoffBase,
+    );
+    _driveSub ??= _driveEngine!.progress.listen((p) {
+      driveProgress = p;
+      if (p.state == EngineState.finished) {
+        settings.setString('driveLast', DateTime.now().toIso8601String());
+        _library?.invalidate();
+        unawaited(_warmThumbnails());
+      }
+      _notify();
+    });
+    unawaited(_driveEngine!.start().whenComplete(() => _library?.invalidate()));
+    _notify();
+    return null;
+  }
+
+  /// Revisa Drive solo cuando Google Fotos no está bajando: la primera vez en
+  /// cuanto se pueda, luego cada [driveInterval] (o 15 minutos tras un error).
+  Future<void> _maybeDrive() async {
+    if (!includeDrive || drive == null || isDriveRunning || isMigrating || destinationRoot == null) return;
+    if (googleState != GoogleConnState.loggedIn) return;
+    if (settings.getString('migrationStarted') != '1') return;
+    final wait = driveProgress.state == EngineState.error || driveProgress.state == EngineState.needsLogin ? const Duration(minutes: 15) : driveInterval;
+    final last = _driveTriedAt ?? DateTime.tryParse(settings.getString('driveLast') ?? '');
+    if (last != null && DateTime.now().difference(last) < wait) return;
+    _driveTriedAt = DateTime.now();
+    await startDrive();
+  }
+
+  DateTime? _driveTriedAt;
+
+  Future<void> _disposeDrive() async {
+    await _driveSub?.cancel();
+    _driveSub = null;
+    final e = _driveEngine;
+    _driveEngine = null;
+    if (e != null) await e.dispose();
   }
 
   Future<void> setAutoWatch(bool v) async {
@@ -680,6 +760,7 @@ class AppController extends ChangeNotifier implements SyncHost {
   // ------------------------------------------------------------ migración
 
   Future<void> _disposeEngine() async {
+    await _disposeDrive();
     await _engineSub?.cancel();
     _engineSub = null;
     final e = _engine;

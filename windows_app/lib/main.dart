@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'google/google_photos_source.dart';
+import 'google/google_drive_source.dart';
 import 'services/app_controller.dart';
 import 'services/desktop_shell.dart';
 import 'services/firewall_helper.dart';
@@ -72,6 +73,7 @@ Future<void> main(List<String> args) async {
   controller = AppController(
     settings: settings,
     google: GooglePhotosConnector(learnedPurge: learned),
+    drive: GoogleDriveSource(),
     autoStartReader: DesktopShell.isAutoStartEnabled,
     autoStartWriter: DesktopShell.setAutoStart,
     firewallChecker: FirewallHelper.hasRule,
