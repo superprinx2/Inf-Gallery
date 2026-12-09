@@ -186,14 +186,15 @@ class AppController extends ChangeNotifier implements SyncHost {
   }
 
   @override
-  Future<String?> cleanupClean() async {
+  Future<String?> cleanupClean({String? mode}) async {
     final problem = _cleanupProblem();
     if (problem != null) return problem;
     final a = _ensureCleanup();
     if (a == null) return 'Elige una carpeta primero.';
     if (a.isBusy) return null;
     if (a.matches.isEmpty) return 'Primero analiza: no hay fotos marcadas para liberar.';
-    unawaited(a.clean().whenComplete(() => _library?.invalidate()));
+    final m = mode == null ? null : DeleteModeX.parse(mode);
+    unawaited(a.clean(mode: m).whenComplete(() => _library?.invalidate()));
     _notify();
     return null;
   }
@@ -342,7 +343,7 @@ class AppController extends ChangeNotifier implements SyncHost {
   Future<void> _maybeResume() async {
     if (!willResume || destinationRoot == null || isMigrating || _watchRunning) return;
     if (progress.state == EngineState.paused || progress.state == EngineState.pausing) return;
-    if (_lastResumeAttempt != null && DateTime.now().difference(_lastResumeAttempt!) < const Duration(minutes: 10)) return;
+    if (_lastResumeAttempt != null && DateTime.now().difference(_lastResumeAttempt!) < resumeDelay) return;
     if (googleState == GoogleConnState.disconnected && settings.getString('googleEverLoggedIn') == '1') {
       if (!_resumeBrowserOpened) {
         _resumeBrowserOpened = true;
@@ -363,6 +364,9 @@ class AppController extends ChangeNotifier implements SyncHost {
     if (!autoWatch || isMigrating || _watchRunning || destinationRoot == null) return;
     // Solo después de que el usuario haya iniciado una migración por su cuenta.
     if (settings.getString('migrationStarted') != '1') return;
+    // Mientras la migración completa no termine de verdad, se encarga ella (que
+    // también trae lo nuevo). Una revisión rápida no debe darla por terminada.
+    if (willResume) return;
     // Respetar la pausa del usuario y no reintentar si falta iniciar sesión.
     if (progress.state == EngineState.paused || progress.state == EngineState.pausing) return;
     if (lastWatch != null && DateTime.now().difference(lastWatch!) < watchInterval) return;
@@ -737,7 +741,7 @@ class AppController extends ChangeNotifier implements SyncHost {
         lastWatch = DateTime.now();
         _library?.invalidate();
         unawaited(_warmThumbnails());
-        if (_fullRunActive) {
+        if (_fullRunActive && !_watchRunning) {
           _fullRunActive = false;
           // Solo se da por terminada si de verdad no quedó nada en Google;
           // si quedaron fotos, se reintenta sola cada 10 minutos.
@@ -746,9 +750,18 @@ class AppController extends ChangeNotifier implements SyncHost {
         }
       }
       if (p.state == EngineState.needsLogin) googleState = GoogleConnState.browserOpen;
+      if ((p.state == EngineState.error || p.state == EngineState.needsLogin) && _fullRunActive && !_watchRunning) {
+        // Se cortó a mitad (internet, Google, Chrome): se retoma sola en ~2 minutos.
+        _fullRunActive = false;
+        _lastResumeAttempt = DateTime.now().subtract(resumeDelay - quickResumeDelay);
+      }
       _notify();
     });
   }
+
+  /// Espera normal entre reintentos automáticos, y la espera tras un corte.
+  static Duration resumeDelay = const Duration(minutes: 10);
+  static Duration quickResumeDelay = const Duration(minutes: 2);
 
   Future<void> pauseMigration() async {
     // El usuario pausó: no se retoma sola hasta que pulse "Continuar".

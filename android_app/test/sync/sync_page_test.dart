@@ -32,13 +32,13 @@ class FakePc implements SyncHost {
   Future<String?> cleanupScan() async {
     cleanupCalls.add('scan');
     if (cleanupError == null) {
-      cleanup = const CleanupProgress(state: CleanupState.ready, scanned: 10, matched: 3, matchedBytes: 3 << 20, message: '3 fotos ya están en la laptop').toJson();
+      cleanup = const CleanupProgress(state: CleanupState.ready, scanned: 10, matched: 3, matchedBytes: 3 << 20, total: 12, onLaptop: 5, trashMatched: 2, trashBytes: 2 << 20, missing: 7, message: '3 fotos ya están en la laptop').toJson();
     }
     return cleanupError;
   }
   @override
-  Future<String?> cleanupClean() async {
-    cleanupCalls.add('clean');
+  Future<String?> cleanupClean({String? mode}) async {
+    cleanupCalls.add('clean:$mode');
     if (cleanupError == null) {
       cleanup = const CleanupProgress(state: CleanupState.done, scanned: 10, matched: 3, matchedBytes: 3 << 20, deleted: 3, message: 'Listo: 3 fotos liberadas').toJson();
     }
@@ -318,7 +318,9 @@ void main() {
     await waitUntil(t, () => find.byKey(const Key('btnPhoneCleanupClean')).evaluate().isNotEmpty);
     expect(pc.cleanupCalls, ['scan']);
     expect(find.text('3 fotos ya están en la laptop'), findsOneWidget);
-    expect(find.text('Liberar 3.0 MB'), findsOneWidget);
+    expect(find.text('Mover a la papelera (3)'), findsOneWidget);
+    expect(find.text('Eliminar definitivamente (5)'), findsOneWidget);
+    expect(find.text('5 de 12 fotos ya están a salvo en tu laptop'), findsOneWidget);
 
     await t.tap(find.byKey(const Key('btnPhoneCleanupClean')));
     await waitUntil(t, () => find.byKey(const Key('confirmPhoneCleanup')).evaluate().isNotEmpty);
@@ -326,11 +328,12 @@ void main() {
     await waitUntil(t, () => false, max: 5);
     expect(pc.cleanupCalls, ['scan']);
 
-    await t.tap(find.byKey(const Key('btnPhoneCleanupClean')));
+    await reveal(t, 'btnPhoneCleanupPermanent');
+    await t.tap(find.byKey(const Key('btnPhoneCleanupPermanent')));
     await waitUntil(t, () => find.byKey(const Key('btnConfirmPhoneCleanup')).evaluate().isNotEmpty);
     await t.tap(find.byKey(const Key('btnConfirmPhoneCleanup')));
     await waitUntil(t, () => find.text('Listo: 3 fotos liberadas').evaluate().isNotEmpty);
-    expect(pc.cleanupCalls, ['scan', 'clean']);
+    expect(pc.cleanupCalls, ['scan', 'clean:permanent']);
 
     // Si la laptop no puede, el celular muestra el motivo.
     pc.cleanupError = 'Primero inicia sesión con Google en la laptop.';

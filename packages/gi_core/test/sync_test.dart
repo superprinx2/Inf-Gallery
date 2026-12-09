@@ -37,7 +37,7 @@ class FakeHost implements SyncHost {
     return cleanupError;
   }
   @override
-  Future<String?> cleanupClean() async {
+  Future<String?> cleanupClean({String? mode}) async {
     cleanupCalls.add('clean');
     return cleanupError;
   }

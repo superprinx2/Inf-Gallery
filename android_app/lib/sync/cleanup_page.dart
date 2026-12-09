@@ -23,24 +23,31 @@ class GiCleanupPage extends StatelessWidget {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(m), backgroundColor: error ? GiColors.red : null));
 
-  Future<void> _clean(BuildContext context) async {
+  Future<void> _clean(BuildContext context, {required bool permanent}) async {
     final pr = c.cleanupProgress;
-    final permanent = c.deleteMode == 'permanent';
+    final n = permanent ? pr.matched + pr.trashMatched : pr.matched;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         key: const Key('confirmPhoneCleanup'),
-        title: Text('¿Liberar ${_bytes(pr.matchedBytes)}?'),
-        content: Text('${pr.matched} foto(s) ya están guardadas en tu laptop. El asistente verificará cada copia y luego '
-            '${permanent ? 'la borrará de Google Fotos de forma permanente.' : 'la enviará a la papelera de Google Fotos.'}'),
+        title: Text(permanent ? '¿Eliminar definitivamente $n foto(s)?' : '¿Mover $n foto(s) a la papelera?'),
+        content: Text(permanent
+            ? 'Todas tienen copia en tu laptop; se verifica cada una antes. Se borran de Google Fotos para siempre '
+                '(${_bytes(pr.matchedBytes + pr.trashBytes)}), incluidas las que ya estaban en la papelera.'
+            : 'Todas tienen copia en tu laptop; se verifica cada una antes. Quedan 60 días en la papelera de Google.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-          FilledButton(key: const Key('btnConfirmPhoneCleanup'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Liberar espacio')),
+          FilledButton(
+            key: const Key('btnConfirmPhoneCleanup'),
+            style: FilledButton.styleFrom(backgroundColor: permanent ? GiColors.red : GiColors.green),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(permanent ? 'Eliminar definitivamente' : 'Mover a la papelera'),
+          ),
         ],
       ),
     );
     if (ok != true) return;
-    final err = await c.cleanupClean();
+    final err = await c.cleanupClean(mode: permanent ? 'permanent' : 'trash');
     if (err != null && context.mounted) _snack(context, err, error: true);
   }
 
@@ -96,12 +103,23 @@ class GiCleanupPage extends StatelessWidget {
                     key: const Key('phoneCleanupMessage'),
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: pr.state == CleanupState.error ? GiColors.red : null),
                   ),
-                  if (busy) ...[const SizedBox(height: 10), const LinearProgressIndicator()],
+                  if (busy) ...[const SizedBox(height: 10), LinearProgressIndicator(value: pr.phase > 0 && pr.phase < 1 ? pr.phase : null)],
+                  if (pr.total > 0) ...[
+                    const SizedBox(height: 12),
+                    Text('${pr.onLaptop} de ${pr.total} fotos ya están a salvo en tu laptop', key: const Key('phoneCleanupSafe'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: LinearProgressIndicator(minHeight: 8, value: (pr.onLaptop / pr.total).clamp(0, 1).toDouble(), color: GiColors.green),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Wrap(spacing: 8, runSpacing: 8, children: [
-                    _Chip('Revisadas', '${pr.scanned}', GiColors.violet),
-                    _Chip('Ya en la laptop', '${pr.matched}', GiColors.cyan),
-                    _Chip('A liberar', _bytes(pr.matchedBytes), GiColors.green),
+                    _Chip('Total', '${pr.total}', GiColors.violet),
+                    _Chip('En tu laptop', '${pr.onLaptop}', GiColors.cyan),
+                    _Chip('Faltan bajar', '${pr.missing}', GiColors.amber),
+                    _Chip('En Google con copia', '${pr.matched}', GiColors.green),
+                    _Chip('Papelera con copia', '${pr.trashMatched}', GiColors.pink),
                     _Chip('Liberadas', '${pr.deleted}', GiColors.pink),
                     if (pr.failed > 0) _Chip('Con problemas', '${pr.failed}', GiColors.red),
                   ]),
@@ -117,22 +135,26 @@ class GiCleanupPage extends StatelessWidget {
                     icon: const Icon(Icons.search_rounded),
                     label: Text(pr.state == CleanupState.idle ? 'Analizar' : 'Volver a analizar'),
                   ),
-                  if (pr.matched > 0 && !busy && pr.state != CleanupState.done) ...[
+                  if (pr.matched > 0 && !busy) ...[
                     const SizedBox(height: 8),
                     FilledButton.icon(
                       key: const Key('btnPhoneCleanupClean'),
-                      onPressed: () => _clean(context),
+                      onPressed: () => _clean(context, permanent: false),
                       style: FilledButton.styleFrom(backgroundColor: GiColors.green),
-                      icon: const Icon(Icons.cleaning_services_rounded),
-                      label: Text('Liberar ${_bytes(pr.matchedBytes)}'),
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      label: Text('Mover a la papelera (${pr.matched})'),
                     ),
                   ],
-                  if (c.deleteMode == 'keep')
-                    const Padding(
-                      padding: EdgeInsets.only(top: 12),
-                      child: Text('En la laptop está elegido "Solo copiar". Cámbialo en Ajustes del programa a "Enviar a la papelera" o "Borrar permanente" para liberar espacio.',
-                          style: TextStyle(color: GiColors.amber)),
+                  if (pr.matched + pr.trashMatched > 0 && !busy) ...[
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                      key: const Key('btnPhoneCleanupPermanent'),
+                      onPressed: () => _clean(context, permanent: true),
+                      style: FilledButton.styleFrom(backgroundColor: GiColors.red, foregroundColor: Colors.white),
+                      icon: const Icon(Icons.delete_forever_rounded),
+                      label: Text('Eliminar definitivamente (${pr.matched + pr.trashMatched})'),
                     ),
+                  ],
                   if (pr.log.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     for (final l in pr.log.reversed.take(30)) Text(l, style: const TextStyle(fontSize: 12)),

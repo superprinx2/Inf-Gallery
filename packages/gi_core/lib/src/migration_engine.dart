@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
@@ -108,6 +110,17 @@ extension DeleteModeX on DeleteMode {
 /// Fuente que puede listar primero lo subido más recientemente (para vigilar novedades).
 abstract class RecentCloudSource {
   Future<CloudPage> listRecent(String? cursor);
+}
+
+/// Fuente que puede renovar su sesión (p. ej. recargar la página de Google Fotos,
+/// cuyos permisos internos caducan tras varias horas).
+abstract class RefreshableCloudSource {
+  Future<void> refreshSession();
+}
+
+/// Fuente que puede listar su papelera.
+abstract class TrashCloudSource {
+  Future<CloudPage> listTrash(String? cursor);
 }
 
 enum EngineState { idle, running, pausing, paused, needsLogin, finished, error }
@@ -471,6 +484,78 @@ class MigrationEngine {
   /// Paso 1: cuenta TODAS tus fotos de Google Fotos (las dos listas de Google)
   /// antes de bajar nada, para que el avance sea real.
   Future<List<CloudItem>> _census() async {
+    final expected = _expectedOwned();
+    List<CloudItem>? best;
+    var bestOwned = -1;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final src = source;
+      if (src is RefreshableCloudSource && (attempt > 0 || _sinceRefresh.elapsed > refreshEvery || !_sinceRefresh.isRunning)) {
+        try {
+          _emit((_) => _with(counting: true, message: 'Renovando la conexión con Google Fotos…'));
+          await (src as RefreshableCloudSource).refreshSession();
+          _sinceRefresh
+            ..reset()
+            ..start();
+        } on CloudAuthException {
+          rethrow;
+        } catch (e) {
+          _addLog('No se pudo renovar la conexión con Google: $e');
+        }
+      }
+      final items = await _countOnce();
+      if (_pauseRequested) return const [];
+      final owned = items.where((i) => i.isOwned).length;
+      final agrees = bestOwned >= 0 && (owned - bestOwned).abs() <= max(2, bestOwned ~/ 100);
+      if (owned > bestOwned) {
+        best = items;
+        bestOwned = owned;
+      }
+      if (expected == null || owned >= expected * 0.95 || expected - owned <= 20) break;
+      if (agrees && owned > 0) {
+        _addLog('Google confirma $owned foto(s) (antes había ~$expected; quizá borraste algunas en Google Fotos).');
+        break;
+      }
+      _addLog('Google devolvió una lista incompleta ($owned de ~$expected foto(s)). Se renueva la conexión y se vuelve a contar.');
+      if (attempt == 2) {
+        throw StateError('Google Fotos devolvió una lista incompleta ($bestOwned de ~$expected foto(s)). No se da por terminada: se reintenta sola en unos minutos.');
+      }
+    }
+    final items = best ?? const <CloudItem>[];
+    await _saveCount(bestOwned);
+    return _finishCensus(items);
+  }
+
+  /// Renovar la sesión de Google al empezar cada pasada si pasó este tiempo.
+  Duration refreshEvery = const Duration(minutes: 30);
+  final Stopwatch _sinceRefresh = Stopwatch();
+
+  File get _countFile => File(p.join(layout.root, Ledger.folderName, 'conteo.json'));
+
+  /// Cuántas fotos tuyas debería haber en Google según el último conteo bueno,
+  /// descontando las que Inf Gallery borró desde entonces.
+  int? _expectedOwned() {
+    try {
+      if (!_countFile.existsSync()) return null;
+      final j = jsonDecode(_countFile.readAsStringSync()) as Map;
+      final owned = (j['owned'] as num).toInt();
+      final at = DateTime.parse(j['at'] as String);
+      final removed = deleteMode == DeleteMode.keep ? 0 : ledger.records.where((r) => r.status == ItemStatus.deleted && r.time.isAfter(at)).length;
+      final e = owned - removed;
+      return e > 0 ? e : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _saveCount(int owned) async {
+    if (owned <= 0) return;
+    try {
+      await _countFile.parent.create(recursive: true);
+      await _countFile.writeAsString(jsonEncode({'owned': owned, 'at': DateTime.now().toIso8601String()}));
+    } catch (_) {}
+  }
+
+  Future<List<CloudItem>> _countOnce() async {
     final all = <String, CloudItem>{};
     var shared = 0;
     void add(List<CloudItem> items) {
@@ -508,7 +593,12 @@ class MigrationEngine {
         tick();
       } while (c2 != null && c2.isNotEmpty && pages < 5000);
     }
-    final items = all.values.toList();
+    return all.values.toList();
+  }
+
+  List<CloudItem> _finishCensus(List<CloudItem> items) {
+    final shared = items.where((i) => !i.isOwned).length;
+    final all = items;
     final todo = items.where(_needsWork).toList();
     _toDo
       ..clear()

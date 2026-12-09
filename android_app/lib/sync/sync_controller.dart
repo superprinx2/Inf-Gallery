@@ -113,7 +113,7 @@ class SyncController extends ChangeNotifier {
   Future<String?> cleanupScan() => _cleanupCall((cl) => cl.cleanupScan());
 
   /// El asistente de la laptop borra de Google Fotos lo que ya verificó en la laptop.
-  Future<String?> cleanupClean() => _cleanupCall((cl) => cl.cleanupClean());
+  Future<String?> cleanupClean({String? mode}) => _cleanupCall((cl) => cl.cleanupClean(mode: mode));
 
   Future<String?> _cleanupCall(Future<void> Function(SyncClient) op) async {
     final cl = _client;

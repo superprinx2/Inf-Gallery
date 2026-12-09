@@ -29,7 +29,7 @@ enum GoogleConnState { disconnected, browserOpen, loggedIn }
 /// Fuente "Google Fotos" que funciona a través de la ventana de Chrome en la que
 /// el usuario inició sesión. Usa las mismas llamadas internas que la web de
 /// Google Fotos (descubiertas por el proyecto abierto Google-Photos-Toolkit).
-class GooglePhotosSource implements CloudSource, RecentCloudSource {
+class GooglePhotosSource implements CloudSource, RecentCloudSource, RefreshableCloudSource, TrashCloudSource {
   final int port;
   final CdpBrowser _browser;
   CdpConnection? _page;
@@ -285,6 +285,36 @@ async (rpcid, payloadJson) => {
       }
     }
     return cur is T ? cur : null;
+  }
+
+  /// Recarga la pestaña de Google Fotos: renueva los permisos internos de la
+  /// página, que caducan tras varias horas (antes había que cerrar y abrir).
+  @override
+  Future<void> refreshSession() async {
+    final page = await _ensurePage();
+    try {
+      await page.send('Page.reload', {'ignoreCache': true});
+    } on CdpException catch (e) {
+      _page = null;
+      throw CloudAuthException('Se perdió la conexión con Chrome: $e');
+    }
+    for (var i = 0; i < 40; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 750));
+      try {
+        final ok = await page.evaluate('!!(window.WIZ_global_data && window.WIZ_global_data.SNlM0e)', timeout: const Duration(seconds: 5));
+        if (ok == true) return;
+      } catch (_) {}
+    }
+    throw const CloudAuthException('Google Fotos no terminó de cargar. Revisa que tu sesión siga iniciada.');
+  }
+
+  /// Papelera de Google Fotos (zy0IHe). Todo lo de tu papelera es tuyo.
+  @override
+  Future<CloudPage> listTrash(String? cursor) async {
+    final data = await rpc('zy0IHe', [cursor]);
+    final items = (_at<List>(data, [0]) ?? const []).map(parseLibraryItem).whereType<CloudItem>().map((i) => CloudItem(id: i.id, deleteKey: i.deleteKey, taken: i.taken, thumbUrl: i.thumbUrl)).toList();
+    final next = _at<String>(data, [1]);
+    return CloudPage(items, next == null || next.isEmpty || next == cursor ? null : next);
   }
 
   /// Convierte un elemento crudo de la lista de la biblioteca (lcxiM).

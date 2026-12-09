@@ -691,16 +691,15 @@ void main() {
     await tester.tap(find.byKey(const Key('btnOpenCleanup')));
     await pumpFor(tester);
     expect(find.text('Asistente de limpieza'), findsWidgets);
-    // En "Solo copiar" avisa cómo liberar espacio.
-    expect(find.textContaining('Tienes elegido "Solo copiar"'), findsOneWidget);
-    await tester.runAsync(() => controller.setDeleteMode(DeleteMode.trash));
-    await pumpFor(tester);
+    // El asistente ofrece papelera y permanente él mismo (no depende de Ajustes).
 
     await tester.tap(find.byKey(const Key('btnCleanupScan')));
     await waitUntil(tester, () => controller.cleanupProgress.state == CleanupState.ready);
     expect(controller.cleanupProgress.matched, 7);
     expect(google.trashed, isEmpty, reason: 'analizar nunca borra');
     expect(find.byKey(const Key('btnCleanupClean')), findsOneWidget);
+    expect(find.byKey(const Key('btnCleanupPermanent')), findsOneWidget);
+    expect(find.byKey(const Key('cleanupSafeLine')), findsOneWidget);
 
     // Cancelar no borra nada.
     await tester.tap(find.byKey(const Key('btnCleanupClean')));
@@ -755,7 +754,7 @@ void main() {
     await waitUntil(tester, () => controller.cleanupProgress.state == CleanupState.ready);
     await pumpFor(tester);
     expect(controller.cleanupProgress.matched, 0);
-    expect(find.textContaining('todavía no están en tu laptop'), findsOneWidget);
+    expect(find.textContaining('0 ya están en tu laptop'), findsOneWidget);
     expect(find.byKey(const Key('btnCleanupClean')), findsNothing);
     await tester.tap(find.byKey(const Key('btnCleanupMigrate')));
     await waitUntil(tester, () => controller.progress.migrated >= 12);
@@ -805,7 +804,7 @@ void main() {
     expect(controller.cleanupProgress.scanned, 12);
     expect(controller.cleanupProgress.matched, before);
     expect(controller.cleanupProgress.missing, 12 - before);
-    expect(find.textContaining('Faltan ${12 - before} foto(s) por bajar'), findsOneWidget);
+    expect(find.textContaining('faltan ${12 - before} por bajar'), findsOneWidget);
     expect(find.text('Continuar la migración (faltan ${12 - before})'), findsOneWidget);
     google.downloadDelay = Duration.zero;
     await tester.tap(find.byKey(const Key('btnCleanupMigrate')));

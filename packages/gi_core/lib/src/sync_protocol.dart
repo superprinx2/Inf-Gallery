@@ -68,7 +68,8 @@ abstract class SyncHost {
 
   /// Asistente de limpieza: analizar (no borra) y liberar espacio. Mensaje de error o null.
   Future<String?> cleanupScan();
-  Future<String?> cleanupClean();
+  /// [mode]: 'trash' o 'permanent' (si falta, el de Ajustes).
+  Future<String?> cleanupClean({String? mode});
 }
 
 /// Servidor HTTP en la red local (Wi-Fi) que corre en la laptop.
@@ -226,7 +227,7 @@ class SyncServer {
           return await _json(res, e1 == null ? 200 : 409, e1 == null ? {'ok': true} : {'error': e1});
         case 'POST /api/cleanup/clean':
           await req.drain<void>();
-          final e2 = await host.cleanupClean();
+          final e2 = await host.cleanupClean(mode: req.uri.queryParameters['mode']);
           return await _json(res, e2 == null ? 200 : 409, e2 == null ? {'ok': true} : {'error': e2});
         case 'PUT /api/upload':
           return await _upload(req);
@@ -507,7 +508,7 @@ class SyncClient {
       _call('GET', '/api/cloud/list', query: {if (cursor != null) 'cursor': cursor}, overrideTimeout: const Duration(seconds: 60));
 
   Future<void> cleanupScan() => _call('POST', '/api/cleanup/scan');
-  Future<void> cleanupClean() => _call('POST', '/api/cleanup/clean');
+  Future<void> cleanupClean({String? mode}) => _call('POST', '/api/cleanup/clean', query: {if (mode != null) 'mode': mode});
 
   Future<void> migrateSelected(List<String> ids) => _call('POST', '/api/cloud/migrate', body: {'ids': ids}, overrideTimeout: const Duration(seconds: 30));
 

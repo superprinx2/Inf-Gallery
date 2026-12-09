@@ -71,7 +71,7 @@ void main() {
     final b = CleanupAssistant(source: cloud, ledger: l2, library: LibraryIndex(dir2.path, maxAge: Duration.zero), deleteMode: DeleteMode.trash);
     await b.scan();
     expect(b.snapshot.matched, 0);
-    expect(b.snapshot.message, contains('Revisé 6 foto(s)'));
+    expect(b.snapshot.message, contains('Tienes 6 foto(s) en total: 0 ya están'));
     expect(b.snapshot.message, contains('Continuar la migración'));
     await b.dispose();
     await l2.close();
@@ -85,7 +85,7 @@ void main() {
     expect(a.snapshot.state, CleanupState.done);
     expect(cloud.trashed, {'c0', 'c2', 'c4'});
     expect(ledger['gp:c2']!.status, ItemStatus.deleted);
-    expect(a.snapshot.message, contains('3 foto(s) liberadas'));
+    expect(a.snapshot.message, contains('3 foto(s) enviadas a la papelera'));
     // Un segundo análisis ya no las encuentra
     await a.scan();
     expect(a.matches, isEmpty);
@@ -145,7 +145,7 @@ void main() {
     expect(a.snapshot.scanned, 6);
     expect(a.snapshot.matched, 3);
     expect(a.snapshot.missing, 3, reason: 'c1, c3 y c5 no están en la laptop');
-    expect(a.snapshot.message, contains('Faltan 3 foto(s) por bajar'));
+    expect(a.snapshot.message, contains('faltan 3 por bajar'));
     await a.dispose();
   });
 
