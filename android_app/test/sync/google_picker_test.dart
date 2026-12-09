@@ -24,6 +24,9 @@ class FakePickerServer {
   String? lastAuth;
   int deletes = 0;
 
+  /// Cortes de conexión simulados al revisar la sesión (como al volver del selector).
+  int abortSessionGets = 0;
+
   Uri get base => Uri.parse('http://127.0.0.1:${server.port}/');
 
   Future<void> start() async {
@@ -36,6 +39,11 @@ class FakePickerServer {
         res.statusCode = 401;
       } else if (req.method == 'POST' && req.uri.path == '/v1/sessions') {
         res.write(jsonEncode({'id': 's1', 'pickerUri': 'https://photos.google.com/picker/s1', 'mediaItemsSet': false, 'pollingConfig': {'pollInterval': '0.2s'}}));
+      } else if (req.method == 'GET' && req.uri.path == '/v1/sessions/s1' && abortSessionGets > 0) {
+        abortSessionGets--;
+        final sock = await res.detachSocket(writeHeaders: false);
+        sock.destroy();
+        return;
       } else if (req.method == 'GET' && req.uri.path == '/v1/sessions/s1') {
         res.write(jsonEncode({'id': 's1', 'pickerUri': 'x', 'mediaItemsSet': itemsSet, 'pollingConfig': {'pollInterval': '0.2s'}}));
       } else if (req.method == 'DELETE') {
@@ -148,6 +156,21 @@ void main() {
     await waitUntil(t, () => google.deletes >= 1);
     expect(google.deletes, greaterThanOrEqualTo(1), reason: 'la sesión se cierra al terminar');
     expect(tmp.listSync(recursive: true).whereType<File>(), isEmpty, reason: 'no deja temporales');
+    await shutdown(t);
+  });
+
+  testWidgets('se corta la conexión al volver del selector de Google: reintenta solo, sin error', (t) async {
+    GooglePhotosPickerApi.retryDelay = const Duration(milliseconds: 10);
+    await boot(t);
+    await t.tap(find.byKey(const Key('btnPickToLaptop')));
+    await waitUntil(t, () => find.byKey(const Key('pickReady')).evaluate().isNotEmpty);
+    await t.tap(find.byKey(const Key('btnOpenPicker')));
+    await waitUntil(t, () => find.byKey(const Key('pickWaiting')).evaluate().isNotEmpty);
+    google.abortSessionGets = 9; // más cortes que los reintentos de una sola petición
+    google.itemsSet = true;
+    await waitUntil(t, () => find.byKey(const Key('pickDone')).evaluate().isNotEmpty || find.byKey(const Key('pickError')).evaluate().isNotEmpty, max: 1500);
+    expect(find.byKey(const Key('pickError')), findsNothing);
+    expect(find.textContaining('2 foto(s) guardadas y verificadas'), findsOneWidget);
     await shutdown(t);
   });
 

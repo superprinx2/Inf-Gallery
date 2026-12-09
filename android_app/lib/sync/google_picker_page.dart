@@ -75,6 +75,20 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
     if (state == AppLifecycleState.resumed && _step == _Step.waiting) _checkSession();
   }
 
+  /// "Volver a intentar": si ya habías elegido en Google, se sigue desde ahí.
+  void _retry() {
+    final s = _session;
+    if (s != null && _api != null && _items.isEmpty) {
+      _netFails = 0;
+      setState(() => _step = _Step.waiting);
+      _poll?.cancel();
+      _poll = Timer.periodic(s.pollInterval, (_) => _checkSession());
+      _checkSession();
+    } else {
+      setState(() => _step = _Step.intro);
+    }
+  }
+
   void _fail(Object e) {
     _poll?.cancel();
     setState(() {
@@ -119,6 +133,7 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
   }
 
   bool _checking = false;
+  int _netFails = 0;
 
   Future<void> _checkSession() async {
     final s = _session;
@@ -126,7 +141,17 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
     if (s == null || _api == null || _checking || _step != _Step.waiting) return;
     _checking = true;
     try {
-      final now = await _api!.getSession(s.id);
+      final PickerSession now;
+      try {
+        now = await _api!.getSession(s.id);
+        _netFails = 0;
+      } catch (e) {
+        // Un corte al volver del selector no es un error: se sigue esperando.
+        if (e is! PickerException || e.message.startsWith('Sin conexión')) {
+          if (++_netFails < 8) return;
+        }
+        rethrow;
+      }
       if (!now.itemsSet || _step != _Step.waiting) return;
       _poll?.cancel();
       if (mounted) setState(() => _step = _Step.transferring);
@@ -348,7 +373,7 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
               icon: const Icon(Icons.menu_book_rounded),
               label: const Text('Abrir la guía de configuración'),
             ),
-          OutlinedButton(key: const Key('btnPickRetry'), onPressed: () => setState(() => _step = _Step.intro), child: const Text('Volver a intentar')),
+          OutlinedButton(key: const Key('btnPickRetry'), onPressed: _retry, child: const Text('Volver a intentar')),
         ]);
     }
   }

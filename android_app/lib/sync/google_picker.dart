@@ -103,13 +103,38 @@ class PickerSession {
 class GooglePhotosPickerApi {
   final String token;
   final Uri base;
-  final HttpClient _http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+  HttpClient _http = _newClient();
+  static HttpClient _newClient() => HttpClient()..connectionTimeout = const Duration(seconds: 15);
+
+  /// Pausa entre reintentos cuando se corta la conexión.
+  static Duration retryDelay = const Duration(seconds: 2);
+
+  /// Corte de red (no un "no" de Google): pasa al volver del selector de Google,
+  /// porque Android corta las conexiones de la app mientras está en segundo plano.
+  static bool isNetworkError(Object e) => e is SocketException || e is HttpException || e is TimeoutException || e is HandshakeException || e is TlsException;
 
   GooglePhotosPickerApi(this.token, {Uri? base}) : base = base ?? Uri.parse('https://photospicker.googleapis.com/');
 
   void close() => _http.close(force: true);
 
   Future<Map<String, Object?>> _req(String method, String path, {Map<String, String>? query, Object? body}) async {
+    for (var attempt = 1;; attempt++) {
+      try {
+        return await _reqOnce(method, path, query: query, body: body);
+      } catch (e) {
+        if (!isNetworkError(e) || attempt >= 4) {
+          if (isNetworkError(e)) throw const PickerException('Sin conexión con Google. Revisa tu internet y vuelve a intentar.');
+          rethrow;
+        }
+        // Conexión vieja cortada: se descarta y se abre una nueva.
+        _http.close(force: true);
+        _http = _newClient();
+        await Future<void>.delayed(retryDelay * attempt);
+      }
+    }
+  }
+
+  Future<Map<String, Object?>> _reqOnce(String method, String path, {Map<String, String>? query, Object? body}) async {
     final uri = base.resolve(path).replace(queryParameters: query);
     final req = await _http.openUrl(method, uri).timeout(const Duration(seconds: 20));
     req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
@@ -139,7 +164,7 @@ class GooglePhotosPickerApi {
 
   Future<void> deleteSession(String id) async {
     try {
-      await _req('DELETE', 'v1/sessions/$id');
+      await _reqOnce('DELETE', 'v1/sessions/$id'); // al salir: sin reintentos
     } catch (_) {}
   }
 
