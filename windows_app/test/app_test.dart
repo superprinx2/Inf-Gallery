@@ -504,6 +504,61 @@ void main() {
     await shutdown(tester);
   });
 
+  testWidgets('Ver errores en Ajustes: informe completo para copiar, sin el correo entero', (tester) async {
+    await boot(tester);
+    google.add(4);
+    google.state = GoogleConnState.loggedIn;
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'ER'));
+      await controller.connectGoogle();
+    });
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('btnStart')));
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
+    final text = await tester.runAsync(() => controller.errorReport());
+    expect(text, contains('Inf Gallery — informe de errores'));
+    expect(text, contains('--- Google Fotos ---'));
+    expect(text, contains('diagnostico.txt'));
+    expect(text, contains('Google mostró menos que en el conteo anterior'));
+    if (controller.googleAccount != null && controller.googleAccount!.contains('@')) {
+      expect(text, isNot(contains(controller.googleAccount!)));
+    }
+    await tester.tap(find.byKey(const Key('btnSettings')));
+    await pumpFor(tester);
+    await tester.tap(find.byKey(const Key('btnErrorReport')));
+    await waitUntil(tester, () => find.byKey(const Key('reportText')).evaluate().isNotEmpty);
+    await tester.tap(find.byKey(const Key('btnSaveReport')));
+    await waitUntil(tester, () => find.byKey(const Key('reportNote')).evaluate().isNotEmpty);
+    expect(File(p.join(tmp.path, 'ER', '.galeria-infinite', 'informe_errores.txt')).existsSync(), isTrue);
+    await tester.tap(find.byKey(const Key('btnCloseReport')));
+    await pumpFor(tester);
+    await tester.tap(find.byKey(const Key('btnCloseSettings')));
+    await pumpFor(tester);
+    await shutdown(tester);
+  });
+
+  testWidgets('Fotos que nunca bajan: se listan con su motivo y se pueden reintentar', (tester) async {
+    await boot(tester);
+    google.add(3);
+    google.state = GoogleConnState.loggedIn;
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'ST'));
+      await controller.connectGoogle();
+      await controller.ledger!.record(LedgerRecord(id: 'gp:roto', status: ItemStatus.failed, time: DateTime.now(), name: 'VID_roto.mp4', error: 'Google no entregó un enlace de descarga', attempts: 12));
+    });
+    controller.notifyForTest();
+    await tester.pump();
+    expect(find.text('No se pudieron bajar (1)'), findsOneWidget);
+    expect(find.textContaining('VID_roto.mp4'), findsOneWidget);
+    expect(find.textContaining('no entrega el archivo original'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('btnRetryStuck')));
+    await tester.tap(find.byKey(const Key('btnRetryStuck')));
+    await tester.pump();
+    expect(controller.ledger!['gp:roto']!.attempts, 0);
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
+    await shutdown(tester);
+  });
+
   testWidgets('Migración con borrado permanente usa lo aprendido', (tester) async {
     await boot(tester);
     google.add(5);

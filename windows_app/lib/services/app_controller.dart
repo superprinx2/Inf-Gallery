@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../google/chrome_launcher.dart';
 import '../google/google_photos_source.dart';
+import '../version.dart';
 import 'system_info.dart';
 import 'win_thumbnails.dart';
 
@@ -310,6 +311,8 @@ class AppController extends ChangeNotifier implements SyncHost {
   /// Solo para pruebas: ejecuta una revisión periódica ya.
   @visibleForTesting
   Future<void> refreshGoogleForTest() => _tick();
+  @visibleForTesting
+  void notifyForTest() => _notify();
 
   bool _ticking = false;
   Future<void> _tick() async {
@@ -838,6 +841,118 @@ class AppController extends ChangeNotifier implements SyncHost {
       }
       _notify();
     });
+  }
+
+  /// Informe para soporte ("Ver errores" en Ajustes): todo lo que hace falta para
+  /// entender qué pasa, sin contraseñas ni el correo completo.
+  Future<String> errorReport() async {
+    String mask(String? m) {
+      if (m == null || !m.contains('@')) return m ?? '-';
+      final i = m.indexOf('@');
+      return '${m.substring(0, i > 2 ? 2 : 1)}***${m.substring(i)}';
+    }
+
+    String prog(EngineProgress x) => 'estado=${x.state.name} · en Google=${x.googleTotal} · migradas=${x.migrated} · ya estaban=${x.alreadyDone} · '
+        'pendientes=${x.remaining} · errores=${x.failed} · encontradas=${x.found} · bytes=${x.bytes}\n  mensaje: ${x.message ?? '-'}';
+
+    Future<String> readFile(String name) async {
+      final root = destinationRoot;
+      if (root == null) return '(sin carpeta)';
+      final f = File(p.join(root, Ledger.folderName, name));
+      try {
+        if (!await f.exists()) return '(no existe)';
+        final t = await f.readAsString();
+        return t.length > 20000 ? '${t.substring(0, 20000)}\n…(recortado)' : t;
+      } catch (e) {
+        return '(no se pudo leer: $e)';
+      }
+    }
+
+    final b = StringBuffer()
+      ..writeln('===== Inf Gallery — informe de errores =====')
+      ..writeln('Versión: $kAppVersion · ${DateTime.now().toIso8601String().substring(0, 19)}')
+      ..writeln('Windows: ${Platform.operatingSystemVersion}')
+      ..writeln('Carpeta de fotos: ${destinationRoot ?? '-'}')
+      ..writeln('Google: ${googleState.name} (${mask(googleAccount)})')
+      ..writeln('Modo de borrado: ${deleteMode.name} · descargas a la vez: ${concurrency == 0 ? 'Máx' : concurrency} · Drive: ${includeDrive ? 'sí' : 'no'}')
+      ..writeln('Migrando ahora: ${isMigrating ? 'sí' : 'no'} · Drive copiando: ${isDriveRunning ? 'sí' : 'no'}')
+      ..writeln()
+      ..writeln('--- Google Fotos ---')
+      ..writeln(prog(progress))
+      ..writeln('--- Google Drive ---')
+      ..writeln(prog(driveProgress));
+    final l = _ledger;
+    if (l != null) {
+      final by = <String, int>{};
+      for (final r in l.records) {
+        final k = '${r.id.length > 3 ? r.id.substring(0, 3) : '?'}${r.status.name}';
+        by[k] = (by[k] ?? 0) + 1;
+      }
+      b
+        ..writeln()
+        ..writeln('--- Registro (fuente+estado = cantidad) ---')
+        ..writeln((by.entries.toList()..sort((x, y) => x.key.compareTo(y.key))).map((e) => '${e.key}=${e.value}').join(', '));
+      final failed = l.records.where((r) => r.status == ItemStatus.failed || (r.status == ItemStatus.saved && r.attempts > 0)).toList()
+        ..sort((x, y) => y.time.compareTo(x.time));
+      b
+        ..writeln()
+        ..writeln('--- Fotos con problemas (${failed.length}) ---');
+      for (final r in failed.take(80)) {
+        b.writeln('${r.time.toIso8601String().substring(0, 19)}  ${r.status.name}  intentos=${r.attempts}  ${r.name ?? r.id}: ${r.error ?? '-'}');
+      }
+    }
+    b
+      ..writeln()
+      ..writeln('--- Conteo anterior de Google Fotos (conteo.json) ---')
+      ..writeln(await readFile('conteo.json'))
+      ..writeln()
+      ..writeln('--- Última pasada de Google Fotos (diagnostico.txt) ---')
+      ..writeln(await readFile('diagnostico.txt'))
+      ..writeln()
+      ..writeln('--- Última pasada de Drive (diagnostico_gd.txt) ---')
+      ..writeln(await readFile('diagnostico_gd.txt'))
+      ..writeln()
+      ..writeln('--- Actividad reciente de Google Fotos ---');
+    for (final line in progress.log) {
+      b.writeln(line);
+    }
+    b
+      ..writeln()
+      ..writeln('--- Actividad reciente de Drive ---');
+    for (final line in driveProgress.log) {
+      b.writeln(line);
+    }
+    return b.toString();
+  }
+
+  /// Guarda el informe en un archivo de la carpeta de fotos y devuelve la ruta.
+  Future<String> saveErrorReport() async {
+    final text = await errorReport();
+    final dir = destinationRoot == null ? Directory.systemTemp : Directory(p.join(destinationRoot!, Ledger.folderName));
+    await dir.create(recursive: true);
+    final f = File(p.join(dir.path, 'informe_errores.txt'));
+    await f.writeAsString(text);
+    return f.path;
+  }
+
+  /// Fotos de Google Fotos que Google no deja bajar (tras varios intentos), con su motivo.
+  List<LedgerRecord> get stuckItems {
+    final l = _ledger;
+    if (l == null) return const [];
+    return l.records.where((r) => r.id.startsWith('gp:') && MigrationEngine.isStuckRecord(r)).toList()
+      ..sort((a, b) => (a.name ?? a.id).compareTo(b.name ?? b.id));
+  }
+
+  /// "Reintentar": vuelve a intentar las que no se pudieron bajar y arranca la migración.
+  Future<String?> retryStuck() async {
+    final l = _ledger;
+    if (l == null) return 'Primero elige la carpeta de tus fotos.';
+    if (isMigrating) return 'Espera a que termine la pasada en curso.';
+    for (final r in stuckItems) {
+      await l.record(LedgerRecord(id: r.id, status: r.status, time: DateTime.now(), name: r.name, path: r.path, sha256: r.sha256, size: r.size, error: r.error, attempts: 0, key: r.key));
+    }
+    _notify();
+    return startMigration();
   }
 
   /// Espera normal entre reintentos automáticos, y la espera tras un corte.

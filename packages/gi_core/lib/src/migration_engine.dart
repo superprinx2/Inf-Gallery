@@ -230,6 +230,31 @@ class MigrationEngine {
   int concurrency;
 
   static const maxConcurrency = 0;
+
+  /// Tras tantos intentos fallidos (en varias pasadas), una foto deja de contar
+  /// como pendiente: se muestra en la lista "No se pudieron bajar" con el motivo,
+  /// y solo se reintenta cuando el usuario lo pide.
+  static int stuckAfterAttempts = 9;
+
+  bool _isStuck(String id) {
+    final r = ledger[id];
+    return r != null && isStuckRecord(r);
+  }
+
+  /// Falló al bajar, o ya está en la laptop pero Google no deja borrarla, muchas veces.
+  static bool isStuckRecord(LedgerRecord r) => (r.status == ItemStatus.failed || r.status == ItemStatus.saved) && r.attempts >= stuckAfterAttempts;
+
+  /// Fotos de esta fuente que Google no deja bajar (con su motivo).
+  List<LedgerRecord> get stuckItems => ledger.records.where((r) => r.id.startsWith(idPrefix) && isStuckRecord(r)).toList();
+
+  /// "Reintentar": vuelve a intentar las que no se pudieron bajar.
+  Future<int> retryStuck() async {
+    final list = stuckItems;
+    for (final r in list) {
+      await ledger.record(LedgerRecord(id: r.id, status: r.status, time: DateTime.now(), name: r.name, path: r.path, sha256: r.sha256, size: r.size, error: r.error, attempts: 0, key: r.key));
+    }
+    return list.length;
+  }
   static const maxWorkers = 48;
   bool get isMax => concurrency <= 0;
 
@@ -478,6 +503,7 @@ class MigrationEngine {
     final status = rec?.status;
     if (status == ItemStatus.kept) return false;
     if (status == ItemStatus.deleted && deleteMode == DeleteMode.keep) return false;
+    if (_isStuck(_ledgerId(item))) return false;
     return true; // nueva, fallida, guardada sin borrar, o "borrada" que sigue en Google
   }
 
@@ -659,7 +685,7 @@ class MigrationEngine {
       final status = rec?.status;
       if (status == ItemStatus.kept) continue;
       if (status == ItemStatus.deleted && deleteMode == DeleteMode.keep) continue;
-      if (_triedEnough(id)) continue;
+      if (_triedEnough(id) || _isStuck(id)) continue;
       if (status == ItemStatus.deleted || status == ItemStatus.saved) {
         // Ya está en la laptop. Si sigue apareciendo en Google, el borrado no se
         // completó: se vuelve a borrar (solo si la copia local sigue bien).
@@ -703,8 +729,11 @@ class MigrationEngine {
         final s = ledger[id]?.status;
         if (s == ItemStatus.kept) return false;
         if (s == ItemStatus.deleted) return false;
+        if (_isStuck(id)) return false;
         return true;
       }).length;
+
+  int get _stuckSeen => _seenOwned.where(_isStuck).length;
 
   Future<void> _writeDiagnostics(String reason) async {
     try {
@@ -723,6 +752,8 @@ class MigrationEngine {
         'Fotos tuyas vistas en Google en esta pasada: ${_seenOwned.length}',
         'Compartidas por otras personas (no se migran): ${_seenShared.length}',
         'Pendientes al terminar: $_remainingCount',
+        'Google mostró menos que en el conteo anterior: $_censusShortBy',
+        'No se pudieron bajar tras varios intentos: ${stuckItems.length}',
         'Registro total por estado: ${byStatus.entries.map((e) => '${e.key}=${e.value}').join(', ')}',
         '',
         'Últimos errores:',
@@ -822,26 +853,29 @@ class MigrationEngine {
         final left = _remainingCount;
         final shared = _seenShared.length;
         final sharedNote = shared > 0 ? ' ($shared foto(s) compartidas por otras personas no se migran.)' : '';
-        if (left == 0 && _censusShortBy > 0) {
-          // Se bajó todo lo que Google mostró, pero mostró menos que antes: no se da
-          // por terminada; la próxima pasada (con la nueva referencia) lo confirma.
-          _addLog('Se bajó todo lo que Google mostró. Como mostró ~$_censusShortBy foto(s) menos que antes, se vuelve a revisar en unos minutos.');
-          await _writeDiagnostics('google mostró ~$_censusShortBy menos; se revisa otra vez');
+        if (left == 0) {
+          // Todo lo que Google muestra ya está en la laptop. Se avisa (sin quedarse
+          // esperando para siempre) si Google mostró menos fotos que antes o si hay
+          // fotos que Google no deja bajar.
+          final stuck = _stuckSeen;
+          final notes = [
+            if (stuck > 0) '$stuck foto(s) no se pudieron bajar: míralas en "No se pudieron bajar" (con el motivo) y pulsa Reintentar si quieres.',
+            if (_censusShortBy > 0) 'Google Fotos muestra ~$_censusShortBy foto(s) menos que en el conteo anterior (por ejemplo, si borraste algunas en Google).',
+          ];
+          _addLog('¡Migración completa! Se revisaron ${_seenOwned.length} foto(s) tuyas en Google Fotos.${stuck > 0 ? ' $stuck no se pudieron bajar.' : ''}${_censusShortBy > 0 ? ' Google mostró ~$_censusShortBy menos que antes.' : ''}');
+          await _writeDiagnostics(stuck > 0 ? 'completa ($stuck no se pudieron bajar)' : 'completa');
           _emit((_) => _with(
               state: EngineState.finished,
-              remaining: _censusShortBy,
+              remaining: 0,
               counting: false,
-              message: 'Se bajó todo lo que Google Fotos mostró. Google mostró ~$_censusShortBy foto(s) menos que antes '
-                  '(quizá las borraste en Google): lo volveré a revisar solo en unos minutos para confirmar.$sharedNote',
+              message: stuck > 0
+                  ? '¡Listo! Se bajó todo lo que Google permite. ${notes.join(' ')}$sharedNote'
+                  : '¡Listo! Todas tus fotos están en la laptop.${notes.isEmpty ? '' : ' ${notes.join(' ')}'}$sharedNote',
               currentName: null,
               currentThumb: null,
               currentReceived: 0,
               currentTotal: null,
               bytesPerSecond: 0));
-        } else if (left == 0) {
-          _addLog('¡Migración completa! Se revisaron ${_seenOwned.length} foto(s) tuyas en Google Fotos.');
-          await _writeDiagnostics('completa');
-          _emit((_) => _with(state: EngineState.finished, remaining: 0, counting: false, message: '¡Listo! Todas tus fotos están en la laptop.$sharedNote', currentName: null, currentThumb: null, currentReceived: 0, currentTotal: null, bytesPerSecond: 0));
         } else {
           _addLog('Pasada terminada: quedan $left foto(s) por bajar. Se reintentará sola.');
           await _writeDiagnostics('quedan $left pendientes');
@@ -872,7 +906,7 @@ class MigrationEngine {
   Future<void> _finishPendingDeletes() async {
     // Una vez por sesión se reintenta cada borrado pendiente (la copia local ya existe).
     // Solo los de esta fuente (Drive nunca toca lo pendiente de Google Fotos).
-    final pending = ledger.withStatus(ItemStatus.saved).where((r) => r.id.startsWith(idPrefix)).toList();
+    final pending = ledger.withStatus(ItemStatus.saved).where((r) => r.id.startsWith(idPrefix) && !isStuckRecord(r)).toList();
     if (pending.isEmpty) return;
     _addLog('Retomando ${pending.length} borrado(s) pendiente(s) de la sesión anterior');
     for (final rec in pending) {
@@ -986,7 +1020,7 @@ class MigrationEngine {
         final id = _ledgerId(item);
         if (ledger.isFinished(id) || !item.isOwned) continue;
         final rec = ledger[id];
-        if (_triedEnough(id)) continue;
+        if (_triedEnough(id) || _isStuck(id)) continue;
         _countTry(id);
         if (rec != null && rec.status == ItemStatus.saved) {
           await _retryDelete(rec);

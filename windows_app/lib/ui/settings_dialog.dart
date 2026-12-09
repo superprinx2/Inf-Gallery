@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:gi_core/gi_core.dart';
 
 import '../services/app_controller.dart';
@@ -67,6 +68,16 @@ class SettingsDialog extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            key: const Key('btnErrorReport'),
+                            onPressed: () => showDialog<void>(context: context, builder: (_) => ErrorReportDialog(controller: c)),
+                            icon: const Icon(Icons.bug_report_rounded),
+                            label: const Text('Ver errores (informe para soporte)'),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
                         const _Section('¿Qué hacer con la foto en Google Fotos después de copiarla?'),
                         RadioGroup<DeleteMode>(
                           groupValue: c.deleteMode,
@@ -349,6 +360,93 @@ class _UpdatesTile extends StatelessWidget {
           ]),
         );
       },
+    );
+  }
+}
+
+
+/// "Ver errores": muestra el informe completo para copiarlo y enviarlo.
+class ErrorReportDialog extends StatefulWidget {
+  final AppController controller;
+  const ErrorReportDialog({super.key, required this.controller});
+
+  @override
+  State<ErrorReportDialog> createState() => _ErrorReportDialogState();
+}
+
+class _ErrorReportDialogState extends State<ErrorReportDialog> {
+  String? _text;
+  String? _note;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final t = await widget.controller.errorReport();
+    if (mounted) setState(() => _text = t);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: GiColors.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 820, maxHeight: 760),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 18, 24, 18),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              const Icon(Icons.bug_report_rounded),
+              const SizedBox(width: 10),
+              const Expanded(child: Text('Informe de errores', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800))),
+              IconButton(key: const Key('btnCloseReport'), tooltip: 'Cerrar', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
+            ]),
+            const Text('Pulsa "Copiar todo" y pégalo en el chat de soporte. No incluye contraseñas ni tu correo completo.',
+                style: TextStyle(color: GiColors.textDim, fontSize: 12.5)),
+            const SizedBox(height: 10),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.25), borderRadius: BorderRadius.circular(12)),
+                child: _text == null
+                    ? const Center(child: CircularProgressIndicator())
+                    : SingleChildScrollView(
+                        child: SelectableText(_text!, key: const Key('reportText'), style: const TextStyle(fontFamily: 'Consolas', fontSize: 12)),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              FilledButton.icon(
+                key: const Key('btnCopyReport'),
+                onPressed: _text == null
+                    ? null
+                    : () async {
+                        await Clipboard.setData(ClipboardData(text: _text!));
+                        if (mounted) setState(() => _note = 'Copiado. Pégalo en el chat (Ctrl+V).');
+                      },
+                icon: const Icon(Icons.copy_rounded),
+                label: const Text('Copiar todo'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('btnSaveReport'),
+                onPressed: () async {
+                  final path = await widget.controller.saveErrorReport();
+                  if (mounted) setState(() => _note = 'Guardado en: $path');
+                },
+                icon: const Icon(Icons.save_alt_rounded),
+                label: const Text('Guardar como archivo'),
+              ),
+              TextButton.icon(onPressed: () { setState(() => _text = null); _load(); }, icon: const Icon(Icons.refresh_rounded), label: const Text('Actualizar')),
+              if (_note != null) Text(_note!, key: const Key('reportNote'), style: const TextStyle(color: GiColors.green, fontSize: 12.5)),
+            ]),
+          ]),
+        ),
+      ),
     );
   }
 }

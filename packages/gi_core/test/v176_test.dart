@@ -240,8 +240,8 @@ void main() {
       final e2 = engine(cloud);
       await e2.start();
       expect(e2.snapshot.state, EngineState.finished, reason: 'nunca "Detenido": ${e2.snapshot.message}');
-      expect(e2.snapshot.remaining, greaterThan(0), reason: 'no dice "completa" con una lista dudosa');
-      expect(e2.snapshot.message, isNot(contains('Todas tus fotos')));
+      expect(e2.snapshot.remaining, 0, reason: 'no se queda esperando para siempre');
+      expect(e2.snapshot.message, contains('menos que en el conteo anterior'));
       await e2.dispose();
       cloud.wobble = false;
       final e3 = engine(cloud);
@@ -269,6 +269,67 @@ void main() {
       expect(e2.snapshot.state, EngineState.finished, reason: e2.snapshot.message);
       expect(e2.snapshot.remaining, 0);
       await e2.dispose();
+    });
+  });
+
+  group('Las últimas fotos que nunca bajan (se quedaba en "quedan 208")', () {
+    MigrationEngine eng(FakeCloud cloud, DeleteMode mode) => MigrationEngine(
+        source: cloud, ledger: ledger, layout: DestinationLayout(dir.path, FolderLayout.yearMonth), deleteMode: mode, backoffBase: const Duration(milliseconds: 1));
+
+    Future<EngineProgress> runUntilDone(FakeCloud cloud, DeleteMode mode) async {
+      late EngineProgress last;
+      for (var i = 0; i < 6; i++) {
+        final e = eng(cloud, mode);
+        await e.start();
+        last = e.snapshot;
+        await e.dispose();
+        if (last.state == EngineState.finished && last.remaining == 0) break;
+      }
+      return last;
+    }
+
+    test('las que Google nunca entrega dejan de frenar: termina, las lista con el motivo y se pueden reintentar', () async {
+      final cloud = TrashCloud(pageSize: 100);
+      for (var i = 0; i < 40; i++) {
+        cloud.add('s$i', fakeJpeg(300 + i, i));
+      }
+      for (var i = 0; i < 5; i++) {
+        cloud.failingDownload.add('s$i');
+      }
+      final first = eng(cloud, DeleteMode.trash);
+      await first.start();
+      expect(first.snapshot.remaining, 5, reason: 'la primera vez se reintentará');
+      await first.dispose();
+      final last = await runUntilDone(cloud, DeleteMode.trash);
+      expect(last.state, EngineState.finished);
+      expect(last.remaining, 0, reason: 'no se queda en "quedan 5" para siempre');
+      expect(last.message, contains('5 foto(s) no se pudieron bajar'));
+      final probe = eng(cloud, DeleteMode.trash);
+      expect(probe.stuckItems.length, 5);
+      expect(probe.stuckItems.first.error, contains('sin internet'));
+      expect(cloud.trashed.where((id) => id.startsWith('s') && int.parse(id.substring(1)) < 5), isEmpty, reason: 'nunca se borra una que no se bajó');
+      // Reintentar (ahora Google sí las entrega).
+      cloud.failingDownload.clear();
+      expect(await probe.retryStuck(), 5);
+      await probe.start();
+      expect(probe.snapshot.remaining, 0);
+      expect(probe.snapshot.message, contains('Todas tus fotos'));
+      expect(ledger.migratedCount, 40);
+      await probe.dispose();
+    });
+
+    test('ya bajadas pero que Google no deja borrar: tampoco frenan para siempre', () async {
+      final cloud = TrashCloud(pageSize: 100);
+      for (var i = 0; i < 20; i++) {
+        cloud.add('t$i', fakeJpeg(300 + i, i));
+      }
+      cloud.failingTrash.addAll(['t1', 't2', 't3']);
+      final last = await runUntilDone(cloud, DeleteMode.trash);
+      expect(last.remaining, 0);
+      expect(last.message, contains('3 foto(s) no se pudieron bajar'));
+      for (final id in ['t1', 't2', 't3']) {
+        expect(ledger['gp:$id']?.status, ItemStatus.saved, reason: 'su copia está en la laptop');
+      }
     });
   });
 

@@ -481,11 +481,79 @@ class _MigrationColumn extends StatelessWidget {
         _GoogleCard(controller: c),
         const SizedBox(height: 22),
         _ProgressCard(controller: c, onError: (m) => _snack(context, m, error: true)),
+        if (c.stuckItems.isNotEmpty) ...[
+          const SizedBox(height: 22),
+          _StuckCard(controller: c, onError: (m) => _snack(context, m, error: true)),
+        ],
         if (c.drive != null) ...[
           const SizedBox(height: 22),
           _DriveCard(controller: c, onError: (m) => _snack(context, m, error: true)),
         ],
       ],
+    );
+  }
+}
+
+/// Fotos que Google no deja bajar: se muestran con su motivo, sin bloquear la migración.
+class _StuckCard extends StatelessWidget {
+  final AppController controller;
+  final void Function(String) onError;
+  const _StuckCard({required this.controller, required this.onError});
+
+  static String _reason(String? e) {
+    final t = (e ?? '').toLowerCase();
+    if (t.contains('enlace de descarga') || t.contains('no entregó')) return 'Google no entrega el archivo original (a veces pasa con videos que Google aún procesa o fotos dañadas en Google).';
+    if (t.contains('verific') || t.contains('incomplet') || t.contains('formato')) return 'La copia bajada no pasó la verificación (archivo dañado o incompleto en Google).';
+    if (t.contains('espacio')) return 'No había espacio en el disco de la laptop.';
+    if (t.contains('429') || t.contains('too many')) return 'Google limitó las descargas en ese momento.';
+    if (t.contains('http 404') || t.contains('http 410')) return 'Google ya no tiene ese archivo.';
+    return e == null || e.isEmpty ? 'Motivo desconocido.' : e;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final items = c.stuckItems;
+    return StepCard(
+      title: 'No se pudieron bajar (${items.length})',
+      icon: Icons.report_problem_rounded,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(
+          'Estas fotos fallaron en varios intentos, así que ya no frenan la migración. Siguen en Google Fotos. '
+          'Puedes reintentarlas cuando quieras.',
+          key: const Key('stuckText'),
+          style: const TextStyle(color: GiColors.textDim, fontSize: 12.5),
+        ),
+        const SizedBox(height: 8),
+        for (final r in items.take(30))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.error_outline_rounded, size: 16, color: GiColors.amber),
+              const SizedBox(width: 6),
+              Expanded(
+                  child: Text(
+                      '${r.name ?? r.id.substring(3)} — ${r.status == ItemStatus.saved ? 'Ya está a salvo en tu laptop, pero Google no deja borrarla de Google Fotos.' : _reason(r.error)}',
+                      style: const TextStyle(fontSize: 12.5))),
+            ]),
+          ),
+        if (items.length > 30) Text('… y ${items.length - 30} más', style: const TextStyle(color: GiColors.textDim, fontSize: 12)),
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton.icon(
+            key: const Key('btnRetryStuck'),
+            onPressed: c.isMigrating
+                ? null
+                : () async {
+                    final err = await c.retryStuck();
+                    if (err != null) onError(err);
+                  },
+            icon: const Icon(Icons.refresh_rounded),
+            label: Text('Reintentar estas ${items.length}'),
+          ),
+        ),
+      ]),
     );
   }
 }
