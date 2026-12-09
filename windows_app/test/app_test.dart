@@ -739,6 +739,60 @@ void main() {
     await shutdown(tester);
   });
 
+  testWidgets('Ajustes: botón "Máx" de descargas a la vez (se guarda y llega al motor)', (tester) async {
+    await boot(tester);
+    await tester.tap(find.byKey(const Key('btnSettings')));
+    await pumpFor(tester);
+    final max = find.byKey(const Key('concurrency_0'));
+    await tester.ensureVisible(max);
+    expect(find.text('Máx'), findsOneWidget);
+    await tester.tap(max);
+    await settle(tester);
+    expect(controller.concurrency, MigrationEngine.maxConcurrency);
+    expect(settings.data['concurrency'], '0');
+    await shutdown(tester);
+  });
+
+  testWidgets('Asistente con parte ya migrada: cuenta las que faltan y "Continuar" baja el resto con avance real', (tester) async {
+    await boot(tester);
+    google.add(12);
+    google.downloadDelay = const Duration(milliseconds: 20);
+    google.state = GoogleConnState.loggedIn;
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'W'));
+      await controller.setDeleteMode(DeleteMode.keep);
+      await controller.setConcurrency(1);
+    });
+    await tester.tap(find.byKey(const Key('btnConnectGoogle')));
+    await settle(tester);
+    await tester.ensureVisible(find.byKey(const Key('btnStart')));
+    await tester.tap(find.byKey(const Key('btnStart')));
+    await waitUntil(tester, () => controller.progress.migrated >= 4, maxCycles: 600);
+    await tester.runAsync(() => controller.pauseMigration());
+    await waitUntil(tester, () => controller.progress.state == EngineState.paused);
+    final before = controller.progress.migrated;
+    expect(before, lessThan(12));
+    await tester.ensureVisible(find.byKey(const Key('btnOpenCleanup')));
+    await tester.tap(find.byKey(const Key('btnOpenCleanup')));
+    await pumpFor(tester);
+    await tester.tap(find.byKey(const Key('btnCleanupScan')));
+    await waitUntil(tester, () => controller.cleanupProgress.state == CleanupState.ready);
+    await pumpFor(tester);
+    expect(controller.cleanupProgress.scanned, 12);
+    expect(controller.cleanupProgress.matched, before);
+    expect(controller.cleanupProgress.missing, 12 - before);
+    expect(find.textContaining('Faltan ${12 - before} foto(s) por bajar'), findsOneWidget);
+    expect(find.text('Continuar la migración (faltan ${12 - before})'), findsOneWidget);
+    google.downloadDelay = Duration.zero;
+    await tester.tap(find.byKey(const Key('btnCleanupMigrate')));
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished);
+    await pumpFor(tester);
+    expect(controller.progress.migrated, 12);
+    expect(controller.progress.googleTotal, 12);
+    expect(controller.progress.remaining, 0);
+    await shutdown(tester);
+  });
+
   testWidgets('Si quedan fotos sin bajar: NO dice "completa" ni 100 %, y se queda para reintentar', (tester) async {
     await boot(tester);
     google.add(10);

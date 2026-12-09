@@ -133,6 +133,12 @@ class EngineProgress {
   /// (se reintentan solas). 0 = de verdad no queda nada.
   final int remaining;
 
+  /// Fotos tuyas que hay en Google Fotos según el conteo inicial (0 = aún sin contar).
+  final int googleTotal;
+
+  /// true mientras cuenta las fotos de Google Fotos antes de empezar a bajarlas.
+  final bool counting;
+
   const EngineProgress({
     this.state = EngineState.idle,
     this.found = 0,
@@ -149,6 +155,8 @@ class EngineProgress {
     this.log = const [],
     this.active = 0,
     this.remaining = 0,
+    this.googleTotal = 0,
+    this.counting = false,
   });
 
   Map<String, Object?> toJson() => {
@@ -165,6 +173,8 @@ class EngineProgress {
         'message': message,
         'active': active,
         'remaining': remaining,
+        'googleTotal': googleTotal,
+        'counting': counting,
       };
 
   static EngineProgress fromJson(Map<String, Object?> j) => EngineProgress(
@@ -181,6 +191,8 @@ class EngineProgress {
         message: j['message'] as String?,
         active: (j['active'] as num?)?.toInt() ?? 0,
         remaining: (j['remaining'] as num?)?.toInt() ?? 0,
+        googleTotal: (j['googleTotal'] as num?)?.toInt() ?? 0,
+        counting: j['counting'] == true,
       );
 }
 
@@ -200,8 +212,13 @@ class MigrationEngine {
   final int minFreeBytes;
   final String idPrefix;
 
-  /// Cuántas fotos se descargan al mismo tiempo (1–20).
+  /// Cuántas fotos se descargan al mismo tiempo (1–20), o [maxConcurrency] = "Máx":
+  /// sube sola mientras todo va bien y baja si el internet o Google no dan más.
   int concurrency;
+
+  static const maxConcurrency = 0;
+  static const maxWorkers = 48;
+  bool get isMax => concurrency <= 0;
 
   /// Busca en la laptop una copia que ya exista (mismo nombre y tamaño) para no
   /// volver a descargarla, p. ej. tras reinstalar o si llegó por otro camino.
@@ -264,6 +281,8 @@ class MigrationEngine {
       log: List.unmodifiable(_log),
       active: _active,
       remaining: next.remaining,
+      googleTotal: next.googleTotal,
+      counting: next.counting,
     );
     if (!_controller.isClosed) _controller.add(_p);
   }
@@ -289,6 +308,8 @@ class MigrationEngine {
     double? bytesPerSecond,
     Object? message = _keep,
     int? remaining,
+    int? googleTotal,
+    bool? counting,
   }) =>
       EngineProgress(
         state: state ?? _p.state,
@@ -304,6 +325,8 @@ class MigrationEngine {
         bytesPerSecond: bytesPerSecond ?? _p.bytesPerSecond,
         message: identical(message, _keep) ? _p.message : message as String?,
         remaining: remaining ?? _p.remaining,
+        googleTotal: googleTotal ?? _p.googleTotal,
+        counting: counting ?? _p.counting,
       );
 
   /// Inicia o reanuda. Si ya está corriendo no hace nada.
@@ -347,7 +370,7 @@ class MigrationEngine {
 
   int _active = 0;
   int _consecutiveErrors = 0;
-  int get _workers => concurrency.clamp(1, 20);
+  int get _workers => isMax ? maxWorkers : concurrency.clamp(1, 20);
   int get _errorLimit => maxConsecutiveErrors > _workers * 2 ? maxConsecutiveErrors : _workers * 2;
 
   /// Procesa [items] con varias descargas a la vez. Un error grave (sesión,
@@ -381,12 +404,14 @@ class MigrationEngine {
   /// Procesa una foto y lleva la cuenta de errores seguidos.
   Future<bool> _processCounted(CloudItem item) async {
     final ok = await _processOne(item);
+    _markProgress(_ledgerId(item));
     if (ok) {
       _consecutiveErrors = 0;
       _backoffSteps = 0;
-      if (++_okStreak >= 20 && _dynWorkers < _workers) {
+      if (++_okStreak >= (isMax ? 10 : 20) && _dynWorkers < _workers) {
         _okStreak = 0;
-        _dynWorkers++;
+        _dynWorkers = (_dynWorkers + (isMax ? 2 : 1)).clamp(1, _workers);
+        _peakWorkers = _dynWorkers > _peakWorkers ? _dynWorkers : _peakWorkers;
       }
     } else {
       _okStreak = 0;
@@ -405,6 +430,11 @@ class MigrationEngine {
   }
 
   int _dynWorkers = 1;
+  int _peakWorkers = 0;
+
+  /// Descargas a la vez que el modo "Máx" alcanzó en esta pasada.
+  int get peakWorkers => _peakWorkers;
+  int get currentWorkers => _dynWorkers;
   int _okStreak = 0;
   int _backoffSteps = 0;
 
@@ -415,6 +445,85 @@ class MigrationEngine {
   final Set<String> _seenShared = {};
   int _pagesListed = 0;
 
+  /// Fotos que faltan pasar a la laptop (según el conteo y lo que se va viendo).
+  final Set<String> _toDo = {};
+
+  bool _isDone(String id) {
+    final s = ledger[id]?.status;
+    return s == ItemStatus.kept || s == ItemStatus.deleted;
+  }
+
+  void _markProgress(String id) {
+    if (_toDo.isEmpty || !_isDone(id)) return;
+    if (_toDo.remove(id)) _emit((_) => _with(remaining: _toDo.length));
+  }
+
+  /// ¿Esta foto de Google necesita trabajo? (sin efectos secundarios)
+  bool _needsWork(CloudItem item) {
+    if (!item.isOwned) return false;
+    final rec = ledger[_ledgerId(item)];
+    final status = rec?.status;
+    if (status == ItemStatus.kept) return false;
+    if (status == ItemStatus.deleted && deleteMode == DeleteMode.keep) return false;
+    return true; // nueva, fallida, guardada sin borrar, o "borrada" que sigue en Google
+  }
+
+  /// Paso 1: cuenta TODAS tus fotos de Google Fotos (las dos listas de Google)
+  /// antes de bajar nada, para que el avance sea real.
+  Future<List<CloudItem>> _census() async {
+    final all = <String, CloudItem>{};
+    var shared = 0;
+    void add(List<CloudItem> items) {
+      for (final i in items) {
+        if (all.containsKey(i.id)) continue;
+        all[i.id] = i;
+        if (!i.isOwned) shared++;
+      }
+    }
+
+    void tick() => _emit((_) => _with(
+        counting: true,
+        googleTotal: all.length - shared,
+        message: 'Contando tus fotos en Google Fotos… ${all.length - shared} encontradas'));
+    String? cursor;
+    do {
+      if (_pauseRequested) return const [];
+      final page = await source.listPage(cursor);
+      _pagesListed++;
+      cursor = page.nextCursor;
+      add(page.items);
+      tick();
+    } while (cursor != null && cursor.isNotEmpty);
+    final src = source;
+    if (src is RecentCloudSource) {
+      String? c2;
+      var pages = 0;
+      do {
+        if (_pauseRequested) return const [];
+        final page = await (src as RecentCloudSource).listRecent(c2);
+        _pagesListed++;
+        pages++;
+        c2 = page.nextCursor;
+        add(page.items);
+        tick();
+      } while (c2 != null && c2.isNotEmpty && pages < 5000);
+    }
+    final items = all.values.toList();
+    final todo = items.where(_needsWork).toList();
+    _toDo
+      ..clear()
+      ..addAll(todo.map(_ledgerId));
+    final owned = all.length - shared;
+    _addLog('Conteo: $owned foto(s) tuyas en Google Fotos; faltan ${todo.length} por pasar a la laptop${shared > 0 ? ' ($shared compartidas por otras personas)' : ''}.');
+    _emit((_) => _with(
+        counting: false,
+        googleTotal: owned,
+        found: owned,
+        remaining: todo.length,
+        message: todo.isEmpty ? 'Revisando…' : 'Faltan ${todo.length} de $owned foto(s). Migrando…'));
+    return items;
+  }
+
   bool _triedEnough(String id) => (_runTries[id] ?? 0) >= maxAttemptsPerItem;
   void _countTry(String id) => _runTries[id] = (_runTries[id] ?? 0) + 1;
 
@@ -423,7 +532,9 @@ class MigrationEngine {
     _seenOwned.clear();
     _seenShared.clear();
     _pagesListed = 0;
-    _dynWorkers = _workers;
+    _toDo.clear();
+    _dynWorkers = isMax ? 12 : _workers;
+    _peakWorkers = _dynWorkers;
     _okStreak = 0;
     _backoffSteps = 0;
   }
@@ -457,13 +568,16 @@ class MigrationEngine {
           if (status == ItemStatus.deleted) {
             // El archivo ya no está en la laptop: se vuelve a descargar.
             _countTry(id);
+            _toDo.add(id);
             pending.add(item);
           }
           continue;
         }
         _countTry(id);
+        _toDo.add(id);
         final ok = await _retryDelete(LedgerRecord(id: rec.id, status: ItemStatus.saved, time: rec.time, name: rec.name, path: rec.path, sha256: rec.sha256, size: rec.size, key: item.deleteKey ?? rec.key, attempts: rec.attempts));
         didWork = true;
+        _markProgress(id);
         consecutiveErrors = ok ? 0 : consecutiveErrors + 1;
         if (consecutiveErrors >= maxConsecutiveErrors) {
           throw StateError('Demasiados errores seguidos ($consecutiveErrors). Revisa tu internet o la sesión de Google.');
@@ -474,6 +588,7 @@ class MigrationEngine {
         // Antes se marcó como compartida, pero ahora Google dice que es tuya.
       }
       _countTry(id);
+      _toDo.add(id);
       pending.add(item);
     }
     if (pending.isEmpty) return didWork;
@@ -503,7 +618,7 @@ class MigrationEngine {
       await f.writeAsString([
         'Inf Gallery — informe de la última pasada (${DateTime.now()})',
         'Motivo de fin: $reason',
-        'Modo: $_modeLabel · descargas a la vez: $_workers',
+        'Modo: $_modeLabel · descargas a la vez: ${isMax ? 'Máx (llegó a $_peakWorkers)' : _workers}',
         'Páginas de Google revisadas: $_pagesListed',
         'Fotos tuyas vistas en Google en esta pasada: ${_seenOwned.length}',
         'Compartidas por otras personas (no se migran): ${_seenShared.length}',
@@ -553,6 +668,18 @@ class MigrationEngine {
       await _finishPendingDeletes();
       _consecutiveErrors = 0;
       _resetRun();
+      final counted = await _census();
+      // Primero lo que el conteo encontró, en tandas.
+      for (var i = 0; i < counted.length && !_pauseRequested; i += 200) {
+        final chunk = counted.sublist(i, i + 200 > counted.length ? counted.length : i + 200);
+        if (!chunk.any(_needsWork) && !chunk.any((c) => !c.isOwned)) {
+          for (final c in chunk) {
+            if (c.isOwned) _seenOwned.add(_ledgerId(c));
+          }
+          continue;
+        }
+        await _handlePage(chunk, onSeen: (_) {});
+      }
       // Varias pasadas: como borramos mientras avanzamos, la lista cambia.
       // Al final, un barrido completo por fecha de subida confirma que no quedó nada.
       var sweepRounds = 0;
@@ -566,7 +693,6 @@ class MigrationEngine {
           _pagesListed++;
           cursor = page.nextCursor;
           if (await _handlePage(page.items, onSeen: (n) => seen += n)) didWork = true;
-          _emit((_) => _with(found: _p.found < seen ? seen : _p.found));
         } while (cursor != null && cursor.isNotEmpty);
         if (_pauseRequested) break;
         if (didWork) continue; // otra pasada: la lista cambió
@@ -591,7 +717,7 @@ class MigrationEngine {
       }
       if (_pauseRequested) {
         _addLog('Pausado. El avance quedó guardado.');
-        _emit((_) => _with(state: EngineState.paused, message: 'En pausa. Puedes continuar cuando quieras.', currentName: null, currentThumb: null, currentReceived: 0, currentTotal: null, bytesPerSecond: 0));
+        _emit((_) => _with(state: EngineState.paused, counting: false, message: 'En pausa. Puedes continuar cuando quieras.', currentName: null, currentThumb: null, currentReceived: 0, currentTotal: null, bytesPerSecond: 0));
       } else {
         final left = _remainingCount;
         final shared = _seenShared.length;
@@ -599,13 +725,14 @@ class MigrationEngine {
         if (left == 0) {
           _addLog('¡Migración completa! Se revisaron ${_seenOwned.length} foto(s) tuyas en Google Fotos.');
           await _writeDiagnostics('completa');
-          _emit((_) => _with(state: EngineState.finished, remaining: 0, message: '¡Listo! Todas tus fotos están en la laptop.$sharedNote', currentName: null, currentThumb: null, currentReceived: 0, currentTotal: null, bytesPerSecond: 0));
+          _emit((_) => _with(state: EngineState.finished, remaining: 0, counting: false, message: '¡Listo! Todas tus fotos están en la laptop.$sharedNote', currentName: null, currentThumb: null, currentReceived: 0, currentTotal: null, bytesPerSecond: 0));
         } else {
           _addLog('Pasada terminada: quedan $left foto(s) por bajar. Se reintentará sola.');
           await _writeDiagnostics('quedan $left pendientes');
           _emit((_) => _with(
               state: EngineState.finished,
               remaining: left,
+              counting: false,
               message: 'Quedan $left foto(s) en Google Fotos que no se pudieron bajar todavía. El programa lo volverá a intentar solo en unos minutos.$sharedNote',
               currentName: null,
               currentThumb: null,
@@ -616,11 +743,11 @@ class MigrationEngine {
       }
     } on CloudAuthException catch (e) {
       _addLog('Sesión requerida: $e');
-      _emit((_) => _with(state: EngineState.needsLogin, message: e.toString(), bytesPerSecond: 0));
+      _emit((_) => _with(state: EngineState.needsLogin, counting: false, message: e.toString(), bytesPerSecond: 0));
     } catch (e) {
       _addLog('Detenido por error: $e');
       await _writeDiagnostics('error: $e');
-      _emit((_) => _with(state: EngineState.error, message: '$e', bytesPerSecond: 0));
+      _emit((_) => _with(state: EngineState.error, counting: false, message: '$e', bytesPerSecond: 0));
     }
   }
 
@@ -705,7 +832,7 @@ class MigrationEngine {
 
   Future<void> _runRecent() async {
     _runTries.clear();
-    _dynWorkers = _workers;
+    _dynWorkers = isMax ? 12 : _workers;
     _emit((_) => _with(state: EngineState.running, message: 'Buscando fotos nuevas…', failed: 0));
     try {
       await _tmpDir.create(recursive: true);

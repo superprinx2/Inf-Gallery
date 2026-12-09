@@ -139,6 +139,76 @@ void main() {
     await a.dispose();
     await b.dispose();
   });
+  test('el conteo dice cuántas faltan bajar y ofrece continuar aunque ya haya algunas en la laptop', () async {
+    final a = assistant();
+    await a.scan();
+    expect(a.snapshot.scanned, 6);
+    expect(a.snapshot.matched, 3);
+    expect(a.snapshot.missing, 3, reason: 'c1, c3 y c5 no están en la laptop');
+    expect(a.snapshot.message, contains('Faltan 3 foto(s) por bajar'));
+    await a.dispose();
+  });
+
+  test('una foto "borrada" que sigue en Google se ofrece para borrarla otra vez', () async {
+    final f = File(p.join(dir.path, '2023', 'IMG_1.jpg'))..createSync(recursive: true);
+    f.writeAsBytesSync(cloud.files['c1']!);
+    await ledger.record(LedgerRecord(id: 'gp:c1', status: ItemStatus.deleted, time: DateTime.now(), name: 'IMG_1.jpg', path: f.path, size: cloud.files['c1']!.length, key: 'dk_c1'));
+    final a = assistant();
+    await a.scan();
+    expect(a.matches.map((m) => m.cloud.id), contains('c1'));
+    await a.clean();
+    expect(cloud.trashed, contains('c1'));
+    await a.dispose();
+  });
+
+  test('papelera vs permanente con miles de fotos: en tandas, verificando cada copia', () async {
+    final big = FakeCloud(pageSize: 500);
+    final d2 = await tempDir('cleanup_big');
+    final l2 = await Ledger.open(d2.path);
+    for (var i = 0; i < 1200; i++) {
+      final bytes = fakeJpeg(300 + i % 30, i);
+      big.add('b$i', bytes, name: 'B_$i.jpg');
+      final f = File(p.join(d2.path, 'fotos', 'B_$i.jpg'))..createSync(recursive: true);
+      f.writeAsBytesSync(bytes);
+      await l2.record(LedgerRecord(id: 'gp:b$i', status: ItemStatus.kept, time: DateTime.now(), name: 'B_$i.jpg', path: f.path, size: bytes.length, key: 'dk_b$i'));
+    }
+    // Papelera: quedan en la papelera, no se borran definitivamente
+    final a = CleanupAssistant(source: big, ledger: l2, library: LibraryIndex(d2.path, maxAge: Duration.zero), deleteMode: DeleteMode.trash);
+    await a.scan();
+    expect(a.snapshot.matched, 1200);
+    expect(a.snapshot.missing, 0);
+    // la mitad primero, en papelera
+    a.batchSize = 25;
+    var calls = 0;
+    big.beforeDownload = (_) {};
+    await a.clean();
+    calls = big.callLog.where((c) => c.startsWith('trash:')).length;
+    expect(calls, 1200);
+    expect(big.trashed.length, 1200);
+    expect(big.purged, isEmpty, reason: 'papelera NO borra definitivamente');
+    expect(a.snapshot.state, CleanupState.done);
+    expect(a.snapshot.deleted, 1200);
+    await a.dispose();
+    await l2.close();
+    await d2.delete(recursive: true);
+  });
+
+  test('permanente: si una tanda falla, sigue una por una y no pierde ninguna', () async {
+    for (var i = 0; i < 6; i++) {
+      final f = File(p.join(dir.path, 'x', 'IMG_$i.jpg'))..createSync(recursive: true);
+      f.writeAsBytesSync(cloud.files['c$i']!);
+      await ledger.record(LedgerRecord(id: 'gp:c$i', status: ItemStatus.kept, time: DateTime.now(), name: 'IMG_$i.jpg', path: f.path, size: cloud.files['c$i']!.length, key: 'dk_c$i'));
+    }
+    cloud.failingTrash.add('c3');
+    final a = assistant(DeleteMode.permanent)..batchSize = 4;
+    await a.scan();
+    await a.clean();
+    expect(cloud.purged, {'c0', 'c1', 'c2', 'c4', 'c5'});
+    expect(a.snapshot.failed, 1);
+    expect(ledger['gp:c3']!.status, ItemStatus.kept, reason: 'la que falló sigue registrada como copia, no como borrada');
+    expect(ledger['gp:c4']!.status, ItemStatus.deleted);
+    await a.dispose();
+  });
 }
 
 class _AuthFailCloud extends FakeCloud {

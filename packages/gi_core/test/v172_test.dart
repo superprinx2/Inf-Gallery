@@ -169,4 +169,64 @@ void main() {
     expect(cloud.visible.length, 15, reason: 'en "solo copiar" quedan en Google');
     await e.dispose();
   });
+
+  test('tras reiniciar: primero cuenta todo y el avance NUNCA marca 100 % mientras faltan fotos', () async {
+    final cloud = FakeCloud(pageSize: 100);
+    for (var i = 0; i < 500; i++) {
+      cloud.add('c$i', fakeJpeg(200 + i % 30, i));
+    }
+    // Sesión anterior: 300 ya bajadas (y borradas de Google)
+    final e1 = engine(cloud, concurrency: 10);
+    cloud.beforeDownload = (id) {
+      if (cloud.downloads >= 300) e1.pause();
+    };
+    await e1.start();
+    await e1.dispose();
+    cloud.beforeDownload = null;
+    final already = ledger.migratedCount;
+    expect(already, greaterThanOrEqualTo(250));
+    final e2 = engine(cloud, concurrency: 10);
+    final samples = <EngineProgress>[];
+    final sub = e2.progress.listen(samples.add);
+    await e2.start();
+    await sub.cancel();
+    final counted = samples.firstWhere((s) => !s.counting && s.googleTotal > 0);
+    expect(counted.googleTotal, 500 - already, reason: 'contó las que siguen en Google');
+    expect(counted.remaining, 500 - already);
+    // Mientras corría, faltaban fotos ⇒ el avance (laptop / (laptop + faltan)) < 100 %
+    for (final s in samples.where((s) => s.state == EngineState.running && !s.counting && s.googleTotal > 0)) {
+      if (s.remaining > 0) expect(s.migrated / (s.migrated + s.remaining), lessThan(1.0));
+    }
+    expect(samples.map((s) => s.remaining).where((r) => r > 0).toList(), isNotEmpty);
+    expect(e2.snapshot.remaining, 0);
+    expect(cloud.visible, isEmpty);
+    await e2.dispose();
+  });
+
+  test('"Máx": sube las descargas a la vez por encima de 20 si el internet aguanta, y baja si Google limita', () async {
+    final cloud = ThrottledCloud(limit: 30);
+    for (var i = 0; i < 800; i++) {
+      cloud.add('m$i', fakeJpeg(200 + i % 50, i));
+    }
+    final e = engine(cloud, concurrency: MigrationEngine.maxConcurrency);
+    await e.start();
+    expect(e.peakWorkers, greaterThan(20));
+    expect(cloud.visible, isEmpty);
+    expect(ledger.migratedCount, 800);
+    expect(e.snapshot.remaining, 0);
+    await e.dispose();
+  });
+
+  test('borrado permanente en la migración: papelera + definitivo para cada foto', () async {
+    final cloud = ThrottledCloud(limit: 6);
+    for (var i = 0; i < 120; i++) {
+      cloud.add('p$i', fakeJpeg(150 + i, i));
+    }
+    final e = engine(cloud, mode: DeleteMode.permanent, concurrency: 20);
+    await e.start();
+    expect(cloud.purged.length, 120);
+    expect(cloud.visible, isEmpty);
+    expect(e.snapshot.remaining, 0);
+    await e.dispose();
+  });
 }

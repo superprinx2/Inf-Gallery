@@ -294,4 +294,48 @@ void main() {
       await dir.delete(recursive: true);
     });
   });
+
+  group('Borrado en Google Fotos (lo que se envía)', () {
+    test('papelera: XwAOJf con acción 1 y las claves de todas las fotos de la tanda', () async {
+      final g = _RecordingSource();
+      await g.trash([const CloudItem(id: 'a', deleteKey: 'kA'), const CloudItem(id: 'b', deleteKey: 'kB')]);
+      expect(g.calls.single.$1, 'XwAOJf');
+      expect(jsonEncode(g.calls.single.$2), jsonEncode([null, 1, ['kA', 'kB'], 3]));
+    });
+
+    test('papelera: si falta una clave, no envía nada', () async {
+      final g = _RecordingSource();
+      await expectLater(g.trash([const CloudItem(id: 'a', deleteKey: 'kA'), const CloudItem(id: 'b')]), throwsStateError);
+      expect(g.calls, isEmpty);
+    });
+
+    test('permanente: repite exactamente lo aprendido, con las claves nuevas', () async {
+      const url = 'https://photos.google.com/_/PhotosUi/data/batchexecute?rpcids=XwAOJf&source-path=%2Ftrash';
+      final learned = GooglePhotosSource.learnFromRequest(
+          url, 'f.req=${Uri.encodeQueryComponent(jsonEncode([[['XwAOJf', jsonEncode([null, 2, ['kVieja'], 4]), null, 'generic']]]))}');
+      expect(learned, isNotNull);
+      final g = _RecordingSource()..learnedPurge = learned;
+      expect(g.canDeletePermanently, isTrue);
+      await g.deletePermanently([const CloudItem(id: 'a', deleteKey: 'k1'), const CloudItem(id: 'b', deleteKey: 'k2')]);
+      expect(g.calls.single.$1, 'XwAOJf');
+      expect(jsonEncode(g.calls.single.$2), jsonEncode([null, 2, ['k1', 'k2'], 4]));
+    });
+
+    test('permanente sin aprender: no se puede y no envía nada', () async {
+      final g = _RecordingSource();
+      expect(g.canDeletePermanently, isFalse);
+      await expectLater(g.deletePermanently([const CloudItem(id: 'a', deleteKey: 'k1')]), throwsStateError);
+      expect(g.calls, isEmpty);
+    });
+  });
+}
+
+class _RecordingSource extends GooglePhotosSource {
+  final List<(String, Object?)> calls = [];
+  _RecordingSource() : super(port: 1);
+  @override
+  Future<Object?> rpc(String rpcId, Object? payload) async {
+    calls.add((rpcId, payload));
+    return null;
+  }
 }

@@ -573,14 +573,22 @@ class _ProgressCard extends StatelessWidget {
     final p = c.progress;
     final running = c.isMigrating;
     // Si al terminar quedaron fotos en Google, nunca se muestra 100 %.
-    final pending = max(p.remaining, max(0, p.found - p.migrated - p.alreadyDone));
+    // El avance se mide contra el conteo real de Google Fotos: fotos en la laptop
+    // frente a las que todavía faltan. Nunca 100 % si queda alguna.
+    final counted = p.googleTotal > 0 || p.state == EngineState.finished;
+    final pending = p.remaining;
     final leftover = p.state == EngineState.finished && p.remaining > 0;
     final total = p.migrated + pending;
-    final ratio = total == 0 ? (p.state == EngineState.finished && !leftover ? 1.0 : 0.0) : min(leftover ? 0.99 : 1.0, p.migrated / total);
+    final ratio = p.counting || (running && !counted)
+        ? 0.0
+        : total == 0
+            ? (p.state == EngineState.finished ? 1.0 : 0.0)
+            : min(pending > 0 ? 0.99 : 1.0, p.migrated / total);
     final eta = p.bytesPerSecond > 0 && pending > 0 && p.migrated > 0 ? Duration(seconds: (pending * (p.bytes / max(1, p.migrated)) / p.bytesPerSecond).round()) : null;
 
     final (stateText, stateColor) = switch (p.state) {
       EngineState.idle => (p.migrated > 0 ? 'Listo para continuar donde te quedaste' : 'Listo para empezar', GiColors.textDim),
+      EngineState.running when p.counting => ('Contando tus fotos en Google Fotos… ${p.googleTotal}', GiColors.cyan),
       EngineState.running => ('Migrando foto por foto…', GiColors.cyan),
       EngineState.pausing => ('Pausando de forma segura…', GiColors.amber),
       EngineState.paused => ('En pausa — el avance está guardado', GiColors.amber),
@@ -619,6 +627,11 @@ class _ProgressCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(stateText, key: const Key('engineState'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: stateColor)),
+                    if (p.googleTotal > 0 && !p.counting) ...[
+                      const SizedBox(height: 4),
+                      Text('Tu Google Fotos: ${p.googleTotal} foto(s) · faltan ${p.remaining} por pasar a la laptop',
+                          key: const Key('engineCount'), style: const TextStyle(color: GiColors.textDim)),
+                    ],
                     if (p.message != null && p.state != EngineState.running) ...[
                       const SizedBox(height: 4),
                       Text(p.message!, key: const Key('engineMessage'), style: const TextStyle(color: GiColors.textDim)),
@@ -626,7 +639,7 @@ class _ProgressCard extends StatelessWidget {
                     const SizedBox(height: 14),
                     Wrap(spacing: 10, runSpacing: 10, children: [
                       _Stat(label: 'Migradas', value: '${p.migrated}', color: GiColors.green, icon: Icons.check_circle_rounded),
-                      _Stat(label: 'Pendientes', value: p.found == 0 ? '—' : '$pending', color: GiColors.cyan, icon: Icons.photo_library_rounded),
+                      _Stat(label: 'Pendientes', value: !counted ? '—' : '$pending', color: GiColors.cyan, icon: Icons.photo_library_rounded),
                       _Stat(label: 'Errores', value: '${p.failed}', color: p.failed > 0 ? GiColors.red : GiColors.textDim, icon: Icons.error_rounded),
                       _Stat(label: 'Transferido', value: SystemInfo.formatBytes(p.bytes), color: GiColors.violet, icon: Icons.download_rounded),
                       if (running) _Stat(label: 'Velocidad', value: '${SystemInfo.formatBytes(p.bytesPerSecond)}/s', color: GiColors.orange, icon: Icons.speed_rounded),

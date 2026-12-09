@@ -543,7 +543,7 @@ class _CloudCard extends StatelessWidget {
     final p = c.cloudProgress;
     final connected = c.state == LinkState.connected;
     final running = p.state == EngineState.running || p.state == EngineState.pausing;
-    final pending = max(0, p.found - p.migrated - p.alreadyDone);
+    final pending = p.googleTotal > 0 || p.state == EngineState.finished ? p.remaining : max(0, p.found - p.migrated - p.alreadyDone);
     final total = p.migrated + pending;
     final ratio = total == 0 ? (p.state == EngineState.finished ? 1.0 : 0.0) : p.migrated / total;
     final gState = c.googleState;

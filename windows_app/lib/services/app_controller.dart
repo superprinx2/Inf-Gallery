@@ -85,7 +85,8 @@ class AppController extends ChangeNotifier implements SyncHost {
 
   /// Fotos que se descargan a la vez (1–20).
   int concurrency = 20;
-  static const concurrencyChoices = [1, 5, 10, 20];
+  /// 0 = "Máx": tantas como aguanten tu internet y tu laptop (sube y baja sola).
+  static const concurrencyChoices = [1, 5, 10, 20, MigrationEngine.maxConcurrency];
 
   // ----- red / emparejamiento
   SyncServer? _server;
@@ -238,7 +239,7 @@ class AppController extends ChangeNotifier implements SyncHost {
       } catch (_) {}
     }
     deleteMode = DeleteModeX.parse(settings.getString('deleteMode'));
-    concurrency = (int.tryParse(settings.getString('concurrency') ?? '') ?? 20).clamp(1, 20);
+    concurrency = (int.tryParse(settings.getString('concurrency') ?? '') ?? 20).clamp(0, 20);
     final savedDevice = settings.getString('device');
     if (savedDevice != null) {
       try {
@@ -509,7 +510,7 @@ class AppController extends ChangeNotifier implements SyncHost {
   }
 
   Future<void> setConcurrency(int n) async {
-    concurrency = n.clamp(1, 20);
+    concurrency = n.clamp(0, 20);
     _engine?.concurrency = concurrency;
     await settings.setString('concurrency', '$concurrency');
     _notify();

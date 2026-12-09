@@ -25,6 +25,8 @@ class CleanupProgress {
   final int scanned;
   final int matched;
   final int matchedBytes;
+  /// Fotos tuyas en Google Fotos que todavía NO están en la laptop.
+  final int missing;
   final int deleted;
   final int failed;
   final String? message;
@@ -35,6 +37,7 @@ class CleanupProgress {
     this.scanned = 0,
     this.matched = 0,
     this.matchedBytes = 0,
+    this.missing = 0,
     this.deleted = 0,
     this.failed = 0,
     this.message,
@@ -46,6 +49,7 @@ class CleanupProgress {
         'scanned': scanned,
         'matched': matched,
         'matchedBytes': matchedBytes,
+        'missing': missing,
         'deleted': deleted,
         'failed': failed,
         'message': message,
@@ -58,6 +62,7 @@ class CleanupProgress {
       scanned: (j['scanned'] as num?)?.toInt() ?? 0,
       matched: (j['matched'] as num?)?.toInt() ?? 0,
       matchedBytes: (j['matchedBytes'] as num?)?.toInt() ?? 0,
+      missing: (j['missing'] as num?)?.toInt() ?? 0,
       deleted: (j['deleted'] as num?)?.toInt() ?? 0,
       failed: (j['failed'] as num?)?.toInt() ?? 0,
       message: j['message'] as String?,
@@ -87,6 +92,9 @@ class CleanupAssistant {
   bool _stop = false;
   bool _busy = false;
 
+  /// Cuántas fotos se borran por petición a Google.
+  int batchSize = 25;
+
   CleanupAssistant({required this.source, required this.ledger, required this.library, this.deleteMode = DeleteMode.trash, this.idPrefix = 'gp:'});
 
   Stream<CleanupProgress> get progress => _controller.stream;
@@ -101,6 +109,7 @@ class CleanupAssistant {
       scanned: n.scanned,
       matched: n.matched,
       matchedBytes: n.matchedBytes,
+      missing: n.missing,
       deleted: n.deleted,
       failed: n.failed,
       message: n.message,
@@ -109,11 +118,12 @@ class CleanupAssistant {
     if (!_controller.isClosed) _controller.add(_p);
   }
 
-  CleanupProgress _with({CleanupState? state, int? scanned, int? matched, int? matchedBytes, int? deleted, int? failed, Object? message = _k}) => CleanupProgress(
+  CleanupProgress _with({CleanupState? state, int? scanned, int? matched, int? matchedBytes, int? missing, int? deleted, int? failed, Object? message = _k}) => CleanupProgress(
         state: state ?? _p.state,
         scanned: scanned ?? _p.scanned,
         matched: matched ?? _p.matched,
         matchedBytes: matchedBytes ?? _p.matchedBytes,
+        missing: missing ?? _p.missing,
         deleted: deleted ?? _p.deleted,
         failed: failed ?? _p.failed,
         message: identical(message, _k) ? _p.message : message as String?,
@@ -146,19 +156,21 @@ class CleanupAssistant {
         final f = library.resolve(it.id);
         if (f != null) local[_key(it.name, it.size)] = f;
       }
-      String? cursor;
-      var scanned = 0;
-      for (var page = 0; page < maxPages && !_stop; page++) {
-        final pg = await source.listPage(cursor);
-        cursor = pg.nextCursor;
-        final owned = pg.items.where((i) => i.isOwned).toList();
-        // ¿Ya registradas por Inf Gallery?
+      var scanned = 0, missing = 0;
+      final seen = <String>{};
+      Future<void> handle(List<CloudItem> items) async {
+        final fresh = items.where((i) => seen.add(i.id)).toList();
+        final owned = fresh.where((i) => i.isOwned).toList();
+        final before = _matches.length;
         final unresolved = <CloudItem>[];
         for (final item in owned) {
           final rec = ledger['$idPrefix${item.id}'];
-          if (rec != null && (rec.status == ItemStatus.kept || rec.status == ItemStatus.saved) && rec.path != null && File(rec.path!).existsSync()) {
+          final hasFile = rec?.path != null && File(rec!.path!).existsSync();
+          // Registrada por Inf Gallery con su copia en la laptop. Si dice "borrada"
+          // pero sigue en Google, el borrado no se aplicó: se ofrece de nuevo.
+          if (rec != null && hasFile && (rec.status == ItemStatus.kept || rec.status == ItemStatus.saved || rec.status == ItemStatus.deleted)) {
             _matches.add(CleanupMatch(item.copyWith(size: rec.size, fileName: rec.name), File(rec.path!), 'registro'));
-          } else if (rec == null || rec.status != ItemStatus.deleted) {
+          } else {
             unresolved.add(item);
           }
         }
@@ -170,23 +182,43 @@ class CleanupAssistant {
             if (f != null) _matches.add(CleanupMatch(item, f, 'nombre+tamaño'));
           }
         }
-        scanned += pg.items.length;
+        scanned += owned.length;
+        missing += owned.length - (_matches.length - before);
         final bytes = _matches.fold<int>(0, (s, m) => s + (m.cloud.size ?? 0));
-        _emit((_) => _with(scanned: scanned, matched: _matches.length, matchedBytes: bytes, message: 'Analizando… $scanned revisadas'));
+        _emit((_) => _with(scanned: scanned, matched: _matches.length, matchedBytes: bytes, missing: missing, message: 'Contando tus fotos de Google Fotos… $scanned revisadas'));
+      }
+
+      String? cursor;
+      for (var page = 0; page < maxPages && !_stop; page++) {
+        final pg = await source.listPage(cursor);
+        cursor = pg.nextCursor;
+        await handle(pg.items);
         if (cursor == null || cursor.isEmpty) break;
       }
+      // Segunda lista de Google (por fecha de subida): por si la primera se corta.
+      final src = source;
+      if (src is RecentCloudSource && !_stop) {
+        String? c2;
+        for (var page = 0; page < maxPages * 2 && !_stop; page++) {
+          final pg = await (src as RecentCloudSource).listRecent(c2);
+          c2 = pg.nextCursor;
+          await handle(pg.items);
+          if (c2 == null || c2.isEmpty) break;
+        }
+      }
       final bytes = _matches.fold<int>(0, (s, m) => s + (m.cloud.size ?? 0));
-      _addLog('Análisis listo: ${_matches.length} foto(s) de Google Fotos ya están en tu laptop.');
+      _addLog('Conteo listo: $scanned foto(s) tuyas en Google Fotos · ${_matches.length} ya en la laptop · $missing faltan bajar.');
+      final missingNote = missing > 0 ? ' Faltan $missing foto(s) por bajar a tu laptop: pulsa "Continuar la migración".' : '';
       _emit((_) => _with(
           state: CleanupState.ready,
           matched: _matches.length,
           matchedBytes: bytes,
-          message: _matches.isNotEmpty
-              ? '${_matches.length} foto(s) ya están en tu laptop y se pueden borrar de Google Fotos.'
-              : scanned == 0
-                  ? 'No se pudo leer tu Google Fotos. Revisa que la ventana de Google tenga tu sesión iniciada y vuelve a analizar.'
-                  : 'Revisé $scanned foto(s) de tu Google Fotos y todavía no están en tu laptop, así que no hay nada que liberar. '
-                      'Para traerlas, pulsa "Continuar la migración".'));
+          missing: missing,
+          message: scanned == 0
+              ? 'No se pudo leer tu Google Fotos. Revisa que la ventana de Google tenga tu sesión iniciada y vuelve a analizar.'
+              : _matches.isNotEmpty
+                  ? 'Tu Google Fotos tiene $scanned foto(s). ${_matches.length} ya están en tu laptop y se pueden borrar de Google Fotos.$missingNote'
+                  : 'Revisé $scanned foto(s) de tu Google Fotos y todavía no están en tu laptop, así que no hay nada que liberar.$missingNote'));
     } on CloudAuthException catch (e) {
       _emit((_) => _with(state: CleanupState.needsLogin, message: e.toString()));
     } catch (e) {
@@ -214,18 +246,32 @@ class CleanupAssistant {
     _emit((_) => _with(state: CleanupState.cleaning, deleted: 0, failed: 0, message: 'Liberando espacio en Google Fotos…'));
     var deleted = 0, failed = 0;
     try {
-      for (final m in List.of(_matches)) {
-        if (_stop) break;
-        final v = await MediaVerifier.verifyFile(m.local, expectedSize: m.reason == 'nombre+tamaño' ? m.cloud.size : null, allowUnknownFormat: true);
-        if (!v.ok) {
-          failed++;
-          _addLog('✗ No se borra ${m.cloud.fileName ?? m.cloud.id}: la copia de la laptop no pasó la verificación (${v.error})');
-          _emit((_) => _with(failed: failed));
-          continue;
+      final all = List.of(_matches);
+      for (var i = 0; i < all.length && !_stop; i += batchSize) {
+        final batch = all.sublist(i, i + batchSize > all.length ? all.length : i + batchSize);
+        // 1) Volver a verificar cada copia de la laptop.
+        final ok = <(CleanupMatch, VerificationResult)>[];
+        for (final m in batch) {
+          if (_stop) break;
+          final v = await MediaVerifier.verifyFile(m.local, expectedSize: m.reason == 'nombre+tamaño' ? m.cloud.size : null, allowUnknownFormat: true);
+          if (v.ok) {
+            ok.add((m, v));
+          } else {
+            failed++;
+            _addLog('✗ No se borra ${m.cloud.fileName ?? m.cloud.id}: la copia de la laptop no pasó la verificación (${v.error})');
+            _emit((_) => _with(failed: failed));
+          }
         }
-        try {
-          await source.trash([m.cloud]);
-          if (deleteMode == DeleteMode.permanent) await source.deletePermanently([m.cloud]);
+        if (ok.isEmpty) continue;
+        // 2) Borrar en tanda; si la tanda falla, una por una.
+        Future<void> delete(List<CleanupMatch> ms) async {
+          final items = ms.map((m) => m.cloud).toList();
+          await source.trash(items);
+          if (deleteMode == DeleteMode.permanent) await source.deletePermanently(items);
+        }
+
+        Future<void> done((CleanupMatch, VerificationResult) e) async {
+          final (m, v) = e;
           await ledger.record(LedgerRecord(
             id: '$idPrefix${m.cloud.id}',
             status: ItemStatus.deleted,
@@ -239,14 +285,29 @@ class CleanupAssistant {
           _matches.remove(m);
           deleted++;
           _addLog('✓ Liberado de Google Fotos: ${m.cloud.fileName ?? p.basename(m.local.path)}');
-          _emit((_) => _with(deleted: deleted, matched: _matches.length, message: 'Liberando espacio… $deleted borradas'));
+        }
+
+        try {
+          await delete(ok.map((e) => e.$1).toList());
+          for (final e in ok) {
+            await done(e);
+          }
         } on CloudAuthException {
           rethrow;
-        } catch (e) {
-          failed++;
-          _addLog('✗ ${m.cloud.fileName ?? m.cloud.id}: $e');
-          _emit((_) => _with(failed: failed));
+        } catch (_) {
+          for (final e in ok) {
+            try {
+              await delete([e.$1]);
+              await done(e);
+            } on CloudAuthException {
+              rethrow;
+            } catch (err) {
+              failed++;
+              _addLog('✗ ${e.$1.cloud.fileName ?? e.$1.cloud.id}: $err');
+            }
+          }
         }
+        _emit((_) => _with(deleted: deleted, failed: failed, matched: _matches.length, message: 'Liberando espacio… $deleted borradas'));
       }
       _emit((_) => _with(
           state: _stop ? CleanupState.ready : CleanupState.done,

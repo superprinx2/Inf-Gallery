@@ -106,6 +106,7 @@ class CleanupPage extends StatelessWidget {
                   Wrap(spacing: 10, runSpacing: 10, children: [
                     _Pill(icon: Icons.photo_library_rounded, label: 'Revisadas', value: '${pr.scanned}', color: GiColors.violet),
                     _Pill(icon: Icons.content_copy_rounded, label: 'Ya en la laptop', value: '${pr.matched}', color: GiColors.cyan),
+                    _Pill(key: const Key('pillMissing'), icon: Icons.cloud_download_rounded, label: 'Faltan bajar', value: '${pr.missing}', color: pr.missing > 0 ? GiColors.amber : GiColors.textDim),
                     _Pill(icon: Icons.save_alt_rounded, label: 'Espacio a liberar', value: SystemInfo.formatBytes(pr.matchedBytes), color: GiColors.green),
                     _Pill(icon: Icons.delete_sweep_rounded, label: 'Liberadas', value: '${pr.deleted}', color: GiColors.pink),
                     if (pr.failed > 0) _Pill(icon: Icons.error_rounded, label: 'Con problemas', value: '${pr.failed}', color: GiColors.red),
@@ -131,7 +132,7 @@ class CleanupPage extends StatelessWidget {
                         icon: const Icon(Icons.cleaning_services_rounded),
                         label: Text('Liberar ${SystemInfo.formatBytes(pr.matchedBytes)}'),
                       ),
-                    if (!busy && pr.state == CleanupState.ready && pr.matched == 0 && pr.scanned > 0)
+                    if (!busy && !c.isMigrating && pr.state == CleanupState.ready && pr.scanned > 0 && (pr.missing > 0 || pr.matched == 0))
                       FilledButton.icon(
                         key: const Key('btnCleanupMigrate'),
                         onPressed: () async {
@@ -145,7 +146,7 @@ class CleanupPage extends StatelessWidget {
                         },
                         style: FilledButton.styleFrom(backgroundColor: GiColors.violet, foregroundColor: Colors.white),
                         icon: const Icon(Icons.cloud_download_rounded),
-                        label: const Text('Continuar la migración'),
+                        label: Text(pr.missing > 0 ? 'Continuar la migración (faltan ${pr.missing})' : 'Continuar la migración'),
                       ),
                     if (busy) OutlinedButton(key: const Key('btnCleanupStop'), onPressed: c.stopCleanup, child: const Text('Detener')),
                   ]),
@@ -202,7 +203,7 @@ class _Pill extends StatelessWidget {
   final IconData icon;
   final String label, value;
   final Color color;
-  const _Pill({required this.icon, required this.label, required this.value, required this.color});
+  const _Pill({super.key, required this.icon, required this.label, required this.value, required this.color});
   @override
   Widget build(BuildContext context) => Container(
         width: 160,
