@@ -90,35 +90,44 @@ class GoogleDriveSource implements CloudSource {
   if (window.__giDriveCfg) keys.push(window.__giDriveCfg.key);
   const html = document.documentElement.innerHTML;
   for (const m of html.matchAll(/AIza[0-9A-Za-z_\-]{35}/g)) if (!keys.includes(m[0])) keys.push(m[0]);
-  for (const k of ['AIzaSyD_InbmSFufIEps5UAt2NmB_3LvBH3Sz_8', 'AIzaSyAy9VVXHSpS2IJpptzYtGbLP3-3_l0aBk4']) if (!keys.includes(k)) keys.push(k);
+  // La clave que usa la propia web de Drive va primero.
+  for (const k of ['AIzaSyC1qbk75NzWBvSaDh6KnsjjA9pIrP4lYIE', 'AIzaSyD_InbmSFufIEps5UAt2NmB_3LvBH3Sz_8', 'AIzaSyAy9VVXHSpS2IJpptzYtGbLP3-3_l0aBk4']) if (!keys.includes(k)) keys.unshift(k);
+  keys.push('');
   const q = "trashed = false and 'me' in owners and (mimeType contains 'image/' or mimeType contains 'video/')";
   const apis = [
-    {name: 'v2internal', url: 'https://clients6.google.com/drive/v2internal/files', params: {q, maxResults: '1000', spaces: 'drive', fields: 'nextPageToken,items(id,title,mimeType,fileSize,md5Checksum,createdDate,modifiedDate,imageMediaMetadata(date))'}, list: 'items'},
-    {name: 'v3', url: 'https://clients6.google.com/drive/v3/files', params: {q, pageSize: '1000', spaces: 'drive', fields: 'nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,imageMediaMetadata(time))'}, list: 'files'},
+    {name: 'v2internal', url: 'https://clients6.google.com/drive/v2internal/files', params: {q, maxResults: '1000', spaces: 'drive', corpora: 'default', fields: 'nextPageToken,items(id,title,mimeType,fileSize,md5Checksum,createdDate,modifiedDate,imageMediaMetadata(date))'}, list: 'items'},
+    {name: 'v3', url: 'https://clients6.google.com/drive/v3/files', params: {q, pageSize: '1000', spaces: 'drive', corpora: 'user', fields: 'nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,imageMediaMetadata(time))'}, list: 'files'},
+    {name: 'v3g', url: 'https://www.googleapis.com/drive/v3/files', params: {q, pageSize: '1000', spaces: 'drive', corpora: 'user', fields: 'nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,imageMediaMetadata(time))'}, list: 'files'},
   ];
   const order = window.__giDriveCfg ? apis.filter(a => a.name === window.__giDriveCfg.api).concat(apis.filter(a => a.name !== window.__giDriveCfg.api)) : apis;
-  let last = '';
+  const errs = [];
   for (const api of order) {
-    for (const key of keys.slice(0, 6)) {
+    for (const key of keys.slice(0, 7)) {
       const u = new URL(api.url);
       for (const [k, v] of Object.entries(api.params)) u.searchParams.set(k, v);
-      u.searchParams.set('key', key);
+      if (key) u.searchParams.set('key', key);
       if (pageToken) u.searchParams.set('pageToken', pageToken);
       try {
         const r = await fetch(u.toString(), {credentials: 'include', headers: {'Authorization': authHeader, 'X-Goog-AuthUser': '0', 'X-Origin': origin}});
-        if (r.status === 401) { last = api.name + ' 401'; continue; }
-        if (!r.ok) { last = api.name + ' HTTP ' + r.status; continue; }
+        if (!r.ok) {
+          let body = '';
+          try { body = (await r.text()).replace(/\s+/g, ' ').slice(0, 160); } catch (_) {}
+          errs.push(api.name + (key ? ' k..' + key.slice(-4) : ' sin clave') + ' HTTP ' + r.status + ' ' + body);
+          continue;
+        }
         const j = await r.json();
         window.__giDriveCfg = {api: api.name, key};
         const raw = j[api.list] || [];
-        const files = raw.map(f => api.name === 'v3'
+        const files = raw.map(f => api.name !== 'v2internal'
           ? {id: f.id, name: f.name, mime: f.mimeType, size: f.size, md5: f.md5Checksum, taken: (f.imageMediaMetadata || {}).time || null, created: f.createdTime || f.modifiedTime || null}
           : {id: f.id, name: f.title, mime: f.mimeType, size: f.fileSize, md5: f.md5Checksum, taken: (f.imageMediaMetadata || {}).date || null, created: f.createdDate || f.modifiedDate || null});
         return JSON.stringify({ok: true, api: api.name, files, next: j.nextPageToken || null});
-      } catch (e) { last = api.name + ' ' + e; }
+      } catch (e) { errs.push(api.name + ' ' + e); }
     }
   }
-  return JSON.stringify({ok: false, error: last});
+  const seen = {};
+  const summary = errs.filter(e => { const a = e.split(' ')[0]; if (seen[a]) return false; seen[a] = 1; return true; });
+  return JSON.stringify({ok: false, error: summary.join(' | ') + ' (' + errs.length + ' intentos)'});
 }''';
 
   /// Fecha "2019:05:01 12:30:00" (EXIF) o ISO de Drive.

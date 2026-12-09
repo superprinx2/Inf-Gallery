@@ -516,7 +516,7 @@ class MigrationEngine {
     var bestOwned = -1;
     for (var attempt = 0; attempt < 3; attempt++) {
       final src = source;
-      if (src is RefreshableCloudSource && (attempt > 0 || _sinceRefresh.elapsed > refreshEvery || !_sinceRefresh.isRunning)) {
+      if (src is RefreshableCloudSource && (attempt > 0 || (_sinceRefresh.isRunning && _sinceRefresh.elapsed > refreshEvery))) {
         try {
           _emit((_) => _with(counting: true, message: 'Renovando la conexión con Google Fotos…'));
           await (src as RefreshableCloudSource).refreshSession();
@@ -529,6 +529,7 @@ class MigrationEngine {
           _addLog('No se pudo renovar la conexión con Google: $e');
         }
       }
+      if (!_sinceRefresh.isRunning) _sinceRefresh.start();
       final items = await _countOnce();
       if (_pauseRequested) return const [];
       final owned = items.where((i) => i.isOwned).length;
@@ -551,6 +552,12 @@ class MigrationEngine {
       }
     }
     final items = best ?? const <CloudItem>[];
+    if (bestOwned <= 0 && expected != null && expected > 20) {
+      // Google no entregó la lista (pasa si la página de Google no terminó de cargar).
+      // Nunca se da por terminada así: se reintenta sola en unos minutos.
+      throw StateError('Google Fotos no entregó tu lista de fotos (0 de ~$expected). No se da por terminada: '
+          'se reintenta sola en unos minutos. Si sigue igual, cierra y abre la ventana de Google.');
+    }
     await _saveCount(bestOwned);
     return _finishCensus(items);
   }
@@ -606,10 +613,12 @@ class MigrationEngine {
         counting: true,
         googleTotal: all.length - shared,
         message: 'Contando tus fotos en Google Fotos… ${all.length - shared} encontradas'));
+    var libItems = 0, recentItems = 0;
     String? cursor;
     do {
       if (_pauseRequested) return const [];
       final page = await source.listPage(cursor);
+      libItems += page.items.length;
       _pagesListed++;
       cursor = page.nextCursor;
       add(page.items);
@@ -622,6 +631,7 @@ class MigrationEngine {
       do {
         if (_pauseRequested) return const [];
         final page = await (src as RecentCloudSource).listRecent(c2);
+        recentItems += page.items.length;
         _pagesListed++;
         pages++;
         c2 = page.nextCursor;
@@ -629,6 +639,7 @@ class MigrationEngine {
         tick();
       } while (c2 != null && c2.isNotEmpty && pages < 5000);
     }
+    _addLog('Listas de Google: biblioteca $libItems · subidas recientes $recentItems · distintas ${all.length} (tuyas ${all.length - shared}, compartidas $shared).');
     return all.values.toList();
   }
 
@@ -870,7 +881,9 @@ class MigrationEngine {
               counting: false,
               message: stuck > 0
                   ? '¡Listo! Se bajó todo lo que Google permite. ${notes.join(' ')}$sharedNote'
-                  : '¡Listo! Todas tus fotos están en la laptop.${notes.isEmpty ? '' : ' ${notes.join(' ')}'}$sharedNote',
+                  : _censusShortBy > 20
+                      ? 'Se bajó todo lo que Google Fotos mostró. ${notes.join(' ')} Para confirmarlo, abre el Asistente de limpieza y pulsa "Volver a analizar".$sharedNote'
+                      : '¡Listo! Todas tus fotos están en la laptop.${notes.isEmpty ? '' : ' ${notes.join(' ')}'}$sharedNote',
               currentName: null,
               currentThumb: null,
               currentReceived: 0,

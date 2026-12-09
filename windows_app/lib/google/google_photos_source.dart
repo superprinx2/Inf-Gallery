@@ -287,22 +287,34 @@ async (rpcid, payloadJson) => {
     return cur is T ? cur : null;
   }
 
+  /// Espera extra tras recargar la página de Google Fotos.
+  static Duration settleAfterReload = const Duration(seconds: 4);
+
   /// Recarga la pestaña de Google Fotos: renueva los permisos internos de la
   /// página, que caducan tras varias horas (antes había que cerrar y abrir).
   @override
   Future<void> refreshSession() async {
     final page = await _ensurePage();
     try {
-      await page.send('Page.reload', {'ignoreCache': true});
+      // Marca la página actual: así se sabe cuándo ya cargó la NUEVA (antes se
+      // creía lista mientras aún se veía la vieja y Google devolvía listas vacías).
+      await page.evaluate('window.__giOld = 1; true', timeout: const Duration(seconds: 5));
+      await page.send('Page.reload', {});
     } on CdpException catch (e) {
       _page = null;
       throw CloudAuthException('Se perdió la conexión con Chrome: $e');
-    }
-    for (var i = 0; i < 40; i++) {
+    } catch (_) {}
+    for (var i = 0; i < 60; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 750));
       try {
-        final ok = await page.evaluate('!!(window.WIZ_global_data && window.WIZ_global_data.SNlM0e)', timeout: const Duration(seconds: 5));
-        if (ok == true) return;
+        final ok = await page.evaluate(
+            '!window.__giOld && document.readyState === "complete" && !!(window.WIZ_global_data && window.WIZ_global_data.SNlM0e)',
+            timeout: const Duration(seconds: 5));
+        if (ok == true) {
+          // Deja que la página termine de arrancar antes de pedirle la lista.
+          await Future<void>.delayed(settleAfterReload);
+          return;
+        }
       } catch (_) {}
     }
     throw const CloudAuthException('Google Fotos no terminó de cargar. Revisa que tu sesión siga iniciada.');

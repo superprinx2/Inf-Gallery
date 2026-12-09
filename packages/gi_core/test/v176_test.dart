@@ -1,6 +1,7 @@
 @Timeout(Duration(minutes: 4))
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -272,6 +273,57 @@ void main() {
     });
   });
 
+  group('Google entrega la lista vacía tras recargar (1.8.0: "0 de ~1973" y "completa")', () {
+    MigrationEngine eng(FakeCloud cloud) => MigrationEngine(
+        source: cloud, ledger: ledger, layout: DestinationLayout(dir.path, FolderLayout.yearMonth), deleteMode: DeleteMode.trash, backoffBase: const Duration(milliseconds: 1));
+
+    Future<void> seedCount(int owned) async {
+      final f = File(p.join(dir.path, Ledger.folderName, 'conteo.json'));
+      await f.parent.create(recursive: true);
+      await f.writeAsString(jsonEncode({'owned': owned, 'at': DateTime.now().subtract(const Duration(days: 1)).toIso8601String()}));
+    }
+
+    test('el primer conteo no recarga la página (la recarga era lo que vaciaba la lista)', () async {
+      final cloud = _BreaksOnReloadCloud();
+      for (var i = 0; i < 300; i++) {
+        cloud.add('r$i', fakeJpeg(200 + i, i));
+      }
+      await seedCount(300);
+      final e = eng(cloud);
+      await e.start();
+      expect(cloud.reloads, 0);
+      expect(e.snapshot.state, EngineState.finished);
+      expect(e.snapshot.googleTotal, 300);
+      expect(ledger.migratedCount, 300);
+      await e.dispose();
+    });
+
+    test('si Google entrega 0 fotos cuando debería haber ~1973, NUNCA dice "completa": error y reintento', () async {
+      final cloud = TrashCloud(pageSize: 100)..refreshesToFix = 99;
+      for (var i = 0; i < 50; i++) {
+        cloud.add('z$i', fakeJpeg(200 + i, i));
+      }
+      cloud.stale = true;
+      await seedCount(1973);
+      final e = eng(cloud);
+      await e.start();
+      expect(e.snapshot.state, EngineState.error, reason: e.snapshot.message);
+      expect(e.snapshot.message, contains('no entregó tu lista'));
+      expect(e.snapshot.message, isNot(contains('Listo')));
+      expect(cloud.refreshes, 2, reason: 'reintenta renovando la conexión');
+      final count = jsonDecode(File(p.join(dir.path, Ledger.folderName, 'conteo.json')).readAsStringSync()) as Map;
+      expect(count['owned'], 1973, reason: 'no se pierde la referencia buena');
+      await e.dispose();
+      // Cuando Google vuelve a entregar la lista, sigue normal.
+      cloud.stale = false;
+      final e2 = eng(cloud);
+      await e2.start();
+      expect(e2.snapshot.state, EngineState.finished);
+      expect(ledger.migratedCount, 50);
+      await e2.dispose();
+    });
+  });
+
   group('Las últimas fotos que nunca bajan (se quedaba en "quedan 208")', () {
     MigrationEngine eng(FakeCloud cloud, DeleteMode mode) => MigrationEngine(
         source: cloud, ledger: ledger, layout: DestinationLayout(dir.path, FolderLayout.yearMonth), deleteMode: mode, backoffBase: const Duration(milliseconds: 1));
@@ -381,4 +433,17 @@ class _WobblyCloud extends TrashCloud {
 
   @override
   Future<CloudPage> listRecent(String? cursor) async => wobble ? const CloudPage([], null) : super.listRecent(cursor);
+}
+
+
+/// Simula lo visto en la laptop real: tras recargar la página, Google entrega la lista vacía.
+class _BreaksOnReloadCloud extends TrashCloud {
+  int reloads = 0;
+  _BreaksOnReloadCloud() : super(pageSize: 100);
+
+  @override
+  Future<void> refreshSession() async {
+    reloads++;
+    stale = true;
+  }
 }
