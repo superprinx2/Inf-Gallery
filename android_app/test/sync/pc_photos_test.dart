@@ -86,7 +86,9 @@ void main() {
     // Abrir la foto en el visor
     await t.tap(find.byKey(const Key('pcThumb_playa.jpg')));
     await waitUntil(t, () => find.byType(InteractiveViewer).evaluate().isNotEmpty, max: 600);
-    expect(Directory(p.join(cacheDir.path, 'full')).listSync().where((e) => e.path.endsWith('.jpg')).length, 1);
+    // Se ve con la vista grande (rápida), no bajando el original
+    expect(Directory(p.join(cacheDir.path, 'preview')).listSync().where((e) => e.path.endsWith('.jpg')).length, 1);
+    expect(find.byKey(const Key('btnPcOriginal')), findsOneWidget);
     expect(find.text('playa.jpg'), findsOneWidget);
     expect(find.byType(InteractiveViewer), findsOneWidget);
     // Deslizar al video

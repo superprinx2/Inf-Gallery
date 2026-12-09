@@ -1,3 +1,4 @@
+import 'package:aves/sync/gi_style.dart';
 import 'package:aves/model/settings/settings.dart';
 import 'package:aves/ref/bursts.dart';
 import 'package:aves/theme/colors.dart';
@@ -21,7 +22,7 @@ class ThumbnailsSection extends SettingsSection {
   @override
   Widget icon(BuildContext context) => SettingsTileLeading(
     icon: AIcons.thumbnails,
-    color: context.select<AvesColorsData, Color>((v) => v.thumbnails),
+    color: GiColors.cyan,
   );
 
   @override

@@ -76,7 +76,7 @@ class _SettingsMobilePageState extends State<SettingsMobilePage> with FeedbackMi
             child: SettingsListView(
               children: [
                 // Inf Gallery: actualizaciones desde GitHub, lo primero en Ajustes.
-                const Padding(padding: EdgeInsets.fromLTRB(8, 8, 8, 4), child: GiUpdateTile(key: Key('settingsUpdateTile'))),
+                const Padding(padding: EdgeInsets.only(top: 4), child: GiUpdateTile(key: Key('settingsUpdateTile'))),
                 ...SettingsPage.sections.map((v) => v.build(context, _expandedNotifier)),
               ],
             ),

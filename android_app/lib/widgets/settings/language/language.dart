@@ -1,3 +1,4 @@
+import 'package:aves/sync/gi_style.dart';
 import 'dart:async';
 
 import 'package:aves/locale/aves_locale.dart';
@@ -24,7 +25,7 @@ class LanguageSection extends SettingsSection {
   @override
   Widget icon(BuildContext context) => SettingsTileLeading(
     icon: AIcons.language,
-    color: context.select<AvesColorsData, Color>((v) => v.language),
+    color: GiColors.indigo,
   );
 
   @override

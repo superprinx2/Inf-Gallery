@@ -4,6 +4,17 @@ import 'package:aves/widgets/common/extensions/build_context.dart';
 import 'package:aves/widgets/common/identity/aves_expansion_tile.dart';
 import 'package:flutter/widgets.dart';
 
+const _subtitles = {
+  'navigation': 'Inicio, menú y botones',
+  'thumbnails': 'Tamaño y detalles de las miniaturas',
+  'viewer': 'Cómo se ven tus fotos al abrirlas',
+  'video': 'Reproducción, sonido y controles',
+  'privacy': 'Papelera, permisos y datos',
+  'accessibility': 'Animaciones, tiempos y lectura',
+  'display': 'Tema, colores y modo oscuro',
+  'language': 'Idioma, unidades y fechas',
+};
+
 abstract class SettingsSection {
   String get key;
 
@@ -31,6 +42,8 @@ abstract class SettingsSection {
           locale: tileContext.knownLocale,
           expandedNotifier: expandedNotifier,
           showHighlight: false,
+          giStyle: true,
+          subtitle: _subtitles[key],
           // reuse section context so that dialogs opened from tiles have the right text theme
           children: tiles.map((v) => v.build(sectionContext)).toList(),
         );

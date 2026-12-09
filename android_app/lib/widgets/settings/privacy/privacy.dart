@@ -1,3 +1,4 @@
+import 'package:aves/sync/gi_style.dart';
 import 'dart:async';
 
 import 'package:aves/model/settings/settings.dart';
@@ -29,7 +30,7 @@ class PrivacySection extends SettingsSection {
   @override
   Widget icon(BuildContext context) => SettingsTileLeading(
     icon: AIcons.privacy,
-    color: context.select<AvesColorsData, Color>((v) => v.privacy),
+    color: GiColors.green,
   );
 
   @override

@@ -1,5 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:image/image.dart' as img;
 
 import 'package:gi_core/gi_core.dart';
 import 'package:path/path.dart' as p;
@@ -221,5 +224,102 @@ void main() {
     if (found != null) expect(found.$2, server.port);
     final wrong = await SyncClient.discover('otro-token-cualquiera-123', timeout: const Duration(seconds: 2));
     expect(wrong, isNull);
+  });
+
+  group('Ver la biblioteca de la laptop desde el celular (miles de fotos)', () {
+    Future<(int, List<int>)> get(String path, Map<String, String> q) async {
+      final http = HttpClient();
+      try {
+        final req = await http.getUrl(await client.fileUri(path, q));
+        client.authHeaders.forEach(req.headers.set);
+        final res = await req.close();
+        final bytes = await res.fold<List<int>>([], (a, b) => a..addAll(b));
+        return (res.statusCode, bytes);
+      } finally {
+        http.close(force: true);
+      }
+    }
+
+    test('3000 fotos: lista en páginas y no se vuelve a bajar si no cambió', () async {
+      for (var i = 0; i < 3000; i++) {
+        final f = File('${dir.path}/2022/${(i % 12 + 1).toString().padLeft(2, '0')}/f$i.jpg');
+        f.parent.createSync(recursive: true);
+        f.writeAsBytesSync(fakeJpeg(64, i));
+      }
+      host.library = LibraryIndex(dir.path, maxAge: const Duration(minutes: 5));
+      final sw = Stopwatch()..start();
+      final p1 = await client.library(offset: 0, limit: 2000);
+      final p2 = await client.library(offset: 2000, limit: 2000);
+      expect(p1['total'], 3000);
+      expect((p1['items'] as List).length + (p2['items'] as List).length, 3000);
+      final rev = p1['rev'] as String;
+      expect(rev, isNotEmpty);
+      // Segunda visita: la laptop dice "sin cambios" y no manda 3000 elementos otra vez
+      final again = await client.library(rev: rev);
+      expect(again['unchanged'], isTrue);
+      expect(again['items'], isNull);
+      // Llega una foto nueva → cambia
+      File('${dir.path}/2022/nueva.jpg').writeAsBytesSync(fakeJpeg(80, 9999));
+      host.library!.invalidate();
+      final changed = await client.library(rev: rev);
+      expect(changed['unchanged'], isNot(true));
+      expect(changed['total'], 3001);
+      expect(sw.elapsed, lessThan(const Duration(seconds: 30)));
+    });
+
+    test('miniaturas de VIDEOS y uso del motor nativo primero', () async {
+      final calls = <String>[];
+      host.thumbnails = ThumbnailService(dir.path, native: (path, side) async {
+        calls.add('${p.basename(path)}@$side');
+        final im = img.Image(width: side, height: side * 9 ~/ 16);
+        return img.encodeJpg(im);
+      });
+      File('${dir.path}/2023/clip.mp4')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, ...List.filled(300, 1)]);
+      File('${dir.path}/2023/foto.jpg').writeAsBytesSync(fakeJpeg(200, 1));
+      final items = await host.library!.items();
+      final video = items.firstWhere((e) => e.name == 'clip.mp4');
+      final (code, bytes) = await get('/api/thumb', {'id': video.id});
+      expect(code, 200);
+      expect(img.decodeJpg(Uint8List.fromList(bytes))!.width, 360);
+      // Segunda vez: sale de la caché del disco, sin volver a generarla
+      await get('/api/thumb', {'id': video.id});
+      expect(calls.where((c) => c.startsWith('clip.mp4')).length, 1);
+      // Vista grande para el visor
+      final photo = items.firstWhere((e) => e.name == 'foto.jpg');
+      final (c2, _) = await get('/api/preview', {'id': photo.id});
+      expect(c2, 200);
+      expect(calls, contains('foto.jpg@1920'));
+    });
+
+    test('sin motor nativo: la vista grande de una foto enorme se reduce a 1920 px', () async {
+      final big = img.Image(width: 4000, height: 3000);
+      img.fill(big, color: img.ColorRgb8(10, 120, 200));
+      File('${dir.path}/2024/grande.jpg')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(img.encodeJpg(big));
+      final it = (await host.library!.items()).firstWhere((e) => e.name == 'grande.jpg');
+      final (code, bytes) = await get('/api/preview', {'id': it.id});
+      expect(code, 200);
+      final d = img.decodeJpg(Uint8List.fromList(bytes))!;
+      expect(d.width, 1920);
+      expect(bytes.length, lessThan(File('${dir.path}/2024/grande.jpg').lengthSync()));
+    });
+
+    test('preparar miniaturas en segundo plano: todas quedan listas', () async {
+      for (var i = 0; i < 40; i++) {
+        File('${dir.path}/2021/w$i.jpg')
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(img.encodeJpg(img.Image(width: 400 + i, height: 300)));
+      }
+      final th = ThumbnailService(dir.path);
+      final lib = host.library!;
+      final files = [for (final it in await lib.items()) lib.resolve(it.id)].whereType<File>().toList();
+      await th.warmUp(files);
+      expect(th.warmed, 40);
+      final cached = Directory('${dir.path}/${Ledger.folderName}/miniaturas').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.jpg'));
+      expect(cached.length, 40);
+    });
   });
 }

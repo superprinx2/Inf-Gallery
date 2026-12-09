@@ -20,6 +20,8 @@ class GiColors {
   static const green = Color(0xFF22C55E);
   static const amber = Color(0xFFF59E0B);
   static const red = Color(0xFFEF4444);
+  static const blue = Color(0xFF3B82F6);
+  static const indigo = Color(0xFF6366F1);
   static const gradient = LinearGradient(
     colors: [pink, orange, violet, cyan],
     stops: [0, .35, .68, 1],

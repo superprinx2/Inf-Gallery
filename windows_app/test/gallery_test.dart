@@ -82,7 +82,7 @@ void main() {
     // miniaturas generadas en la carpeta del programa
     await settle(t, 60);
     final thumbs = Directory(p.join(tmp.path, '.galeria-infinite', 'miniaturas'));
-    expect(thumbs.existsSync() && thumbs.listSync().whereType<File>().where((f) => f.path.endsWith('.jpg')).length == 3, isTrue);
+    expect(thumbs.existsSync() && thumbs.listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.jpg')).length >= 3, isTrue, reason: '3 fotos (+ el video con el motor de Windows)');
     await shutdown(t);
   });
 

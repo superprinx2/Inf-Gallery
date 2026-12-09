@@ -1,3 +1,4 @@
+import 'package:aves/sync/gi_style.dart';
 import 'dart:async';
 
 import 'package:aves/model/filters/filters.dart';
@@ -28,7 +29,7 @@ class NavigationSection extends SettingsSection {
   @override
   Widget icon(BuildContext context) => SettingsTileLeading(
     icon: AIcons.home,
-    color: context.select<AvesColorsData, Color>((v) => v.navigation),
+    color: GiColors.violet,
   );
 
   @override

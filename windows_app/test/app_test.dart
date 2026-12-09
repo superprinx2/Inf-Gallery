@@ -135,6 +135,7 @@ void main() {
     HttpOverrides.global = null;
     fakeAutoStart = false;
     AppController.chromeAccountsOverride = () => const [];
+    AppController.thumbnailMaker = null;
     AppController.backoffBase = Duration.zero;
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -288,6 +289,7 @@ void main() {
     await settle(tester);
     expect(google.lastAccountHint, 'yo.mismo@gmail.com');
     AppController.chromeAccountsOverride = () => const [];
+    AppController.thumbnailMaker = null;
     await shutdown(tester);
   });
 

@@ -96,7 +96,11 @@ class LibraryIndex {
   /// Metadatos (fecha real, cámara, lugar). Opcional.
   MetadataStore? metadata;
 
-  LibraryIndex(this.root, {this.maxAge = const Duration(seconds: 30), this.metadata});
+  LibraryIndex(this.root, {this.maxAge = const Duration(minutes: 2), this.metadata});
+
+  /// Cambia cuando cambia el contenido de la carpeta (para que el celular no
+  /// vuelva a bajar la lista completa si no hay nada nuevo).
+  String rev = '';
 
   static String idFor(String relPath) => base64Url.encode(utf8.encode(relPath.replaceAll('\\', '/'))).replaceAll('=', '');
 
@@ -153,6 +157,11 @@ class LibraryIndex {
       }
     }
     out.sort((a, b) => b.date.compareTo(a.date));
+    var h = out.length;
+    for (final it in out) {
+      h = (h * 31 + it.id.hashCode + it.size + it.date.millisecondsSinceEpoch) & 0x7fffffffffff;
+    }
+    rev = h.toRadixString(36);
     _items = out;
     _scannedAt = DateTime.now();
   }
@@ -170,42 +179,70 @@ class LibraryIndex {
   }
 }
 
-/// Genera y guarda miniaturas JPEG (en `.galeria-infinite/miniaturas`).
+/// Genera y guarda miniaturas JPEG (en `.galeria-infinite/miniaturas`) y vistas
+/// grandes para el visor del celular (en `.galeria-infinite/vistas`).
+///
+/// Si se da [native] (en Windows: el motor de miniaturas del sistema), se usa
+/// primero: es ~10 veces más rápido y también sirve para videos y HEIC.
 class ThumbnailService {
   final String root;
   final int maxSide;
+  final int previewSide;
+  final Future<List<int>?> Function(String path, int maxSide)? native;
+  final int workers;
   int _active = 0;
   final _waiters = <Completer<void>>[];
   final Map<String, Future<File?>> _inFlight = {};
+  bool _warmStop = false;
+  int warmed = 0;
 
-  ThumbnailService(this.root, {this.maxSide = 360});
+  ThumbnailService(this.root, {this.maxSide = 360, this.previewSide = 1920, this.native, int? workers})
+      : workers = workers ?? (Platform.numberOfProcessors - 1).clamp(2, 6);
 
-  Directory get _dir => Directory(p.join(root, Ledger.folderName, 'miniaturas'));
+  Directory _dir(String name) => Directory(p.join(root, Ledger.folderName, name));
 
-  Future<File?> thumbnailFor(File source) async {
+  Future<File?> thumbnailFor(File source) => _get(source, maxSide, 'miniaturas');
+
+  /// Vista grande (lado mayor [previewSide]) para ver la foto en el celular sin
+  /// bajar el original de varios MB. También funciona para HEIC.
+  Future<File?> previewFor(File source) => _get(source, previewSide, 'vistas');
+
+  Future<File?> _get(File source, int side, String dirName) async {
     final st = await source.stat();
-    final key = sha1.convert(utf8.encode('${source.path}|${st.size}|${st.modified.millisecondsSinceEpoch}|$maxSide')).toString();
-    final out = File(p.join(_dir.path, '$key.jpg'));
+    final key = sha1.convert(utf8.encode('${source.path}|${st.size}|${st.modified.millisecondsSinceEpoch}|$side')).toString();
+    final out = File(p.join(_dir(dirName).path, key.substring(0, 2), '$key.jpg'));
     if (await out.exists()) return out;
+    // Compatibilidad: miniaturas guardadas por versiones anteriores (sin subcarpeta).
+    final old = File(p.join(_dir(dirName).path, '$key.jpg'));
+    if (await old.exists()) return old;
     // Ojo: el callback no debe devolver el propio Future (se esperaría a sí mismo).
-    return _inFlight[key] ??= _generate(source, out).whenComplete(() {
+    return _inFlight[key] ??= _generate(source, out, side).whenComplete(() {
       _inFlight.remove(key);
     });
   }
 
-  Future<File?> _generate(File source, File out) async {
-    if (MediaVerifier.kindOf(source.path) != MediaKind.image) return null;
-    // Máximo 2 a la vez para no saturar la laptop.
-    while (_active >= 2) {
+  Future<File?> _generate(File source, File out, int side) async {
+    final kind = MediaVerifier.kindOf(source.path);
+    if (kind != MediaKind.image && kind != MediaKind.video) return null;
+    while (_active >= workers) {
       final c = Completer<void>();
       _waiters.add(c);
       await c.future;
     }
     _active++;
     try {
-      final bytes = await _thumbInIsolate(source.path, maxSide).timeout(const Duration(seconds: 60));
+      List<int>? bytes;
+      final nat = native;
+      if (nat != null) {
+        try {
+          bytes = await nat(source.path, side).timeout(const Duration(seconds: 40));
+        } catch (_) {}
+      }
+      if (bytes == null && kind == MediaKind.image) {
+        bytes = await _thumbInIsolate(source.path, side).timeout(const Duration(seconds: 60));
+      }
       if (bytes == null) return null;
-      await _dir.create(recursive: true);
+      await out.parent.create(recursive: true);
       final tmp = File('${out.path}.part');
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(out.path);
@@ -214,7 +251,47 @@ class ThumbnailService {
       return null;
     } finally {
       _active--;
-      if (_waiters.isNotEmpty) _waiters.removeAt(0).complete();
+      // El último en pedir (lo que el usuario está viendo ahora) va primero.
+      if (_waiters.isNotEmpty) _waiters.removeLast().complete();
+    }
+  }
+
+  /// Prepara en segundo plano las miniaturas de toda la carpeta (las más nuevas
+  /// primero), sin estorbar a lo que pide el celular en ese momento.
+  Future<void> warmUp(List<File> files) async {
+    _warmStop = false;
+    for (final f in files) {
+      if (_warmStop) return;
+      // Cede el paso si el celular está pidiendo miniaturas.
+      while (!_warmStop && (_waiters.isNotEmpty || _active >= workers - 1)) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+      if (_warmStop) return;
+      try {
+        if (await thumbnailFor(f) != null) warmed++;
+      } catch (_) {}
+    }
+  }
+
+  void stopWarmUp() => _warmStop = true;
+
+  /// Mantiene las vistas grandes bajo [maxBytes] (borra las menos usadas).
+  Future<void> trimPreviews({int maxBytes = 3 * 1024 * 1024 * 1024}) async {
+    final d = _dir('vistas');
+    if (!await d.exists()) return;
+    final files = <File, FileStat>{};
+    await for (final e in d.list(recursive: true)) {
+      if (e is File) files[e] = await e.stat();
+    }
+    var total = files.values.fold<int>(0, (s, st) => s + st.size);
+    if (total <= maxBytes) return;
+    final sorted = files.entries.toList()..sort((a, b) => a.value.accessed.compareTo(b.value.accessed));
+    for (final e in sorted) {
+      if (total <= maxBytes) break;
+      total -= e.value.size;
+      try {
+        await e.key.delete();
+      } catch (_) {}
     }
   }
 

@@ -200,6 +200,8 @@ class SyncServer {
           return await _library(req);
         case 'GET /api/thumb':
           return await _thumb(req);
+        case 'GET /api/preview':
+          return await _thumb(req, preview: true);
         case 'GET /api/file':
           return await _serveFile(req);
         case 'GET /api/cloud/list':
@@ -246,15 +248,19 @@ class SyncServer {
     final offset = (int.tryParse(q['offset'] ?? '') ?? 0).clamp(0, 1 << 30);
     final limit = (int.tryParse(q['limit'] ?? '') ?? 500).clamp(1, 2000);
     final all = await lib.items();
+    if (q['rev'] != null && q['rev'] == lib.rev && lib.rev.isNotEmpty) {
+      return _json(req.response, 200, {'total': all.length, 'unchanged': true, 'rev': lib.rev, 'viewKey': viewKey(host.token)});
+    }
     final page = all.skip(offset).take(limit).map((e) => e.toJson()).toList();
-    return _json(req.response, 200, {'total': all.length, 'offset': offset, 'items': page, 'viewKey': viewKey(host.token)});
+    return _json(req.response, 200, {'total': all.length, 'offset': offset, 'items': page, 'rev': lib.rev, 'viewKey': viewKey(host.token)});
   }
 
-  Future<void> _thumb(HttpRequest req) async {
+  Future<void> _thumb(HttpRequest req, {bool preview = false}) async {
     final res = req.response;
     final file = host.library?.resolve(req.uri.queryParameters['id'] ?? '');
     if (file == null) return _json(res, 404, {'error': 'No existe'});
-    final thumb = await host.thumbnails?.thumbnailFor(file);
+    final svc = host.thumbnails;
+    final thumb = preview ? await svc?.previewFor(file) : await svc?.thumbnailFor(file);
     if (thumb == null) return _json(res, 404, {'error': 'Sin miniatura para este formato'});
     res.headers.contentType = ContentType('image', 'jpeg');
     res.headers.set(HttpHeaders.cacheControlHeader, 'private, max-age=31536000, immutable');
@@ -485,8 +491,8 @@ class SyncClient {
   Future<void> pauseCloud() => _call('POST', '/api/cloud/pause');
 
   /// Lista las fotos guardadas en la laptop (más recientes primero).
-  Future<Map<String, Object?>> library({int offset = 0, int limit = 500}) =>
-      _call('GET', '/api/library', query: {'offset': '$offset', 'limit': '$limit'}, overrideTimeout: const Duration(seconds: 30));
+  Future<Map<String, Object?>> library({int offset = 0, int limit = 500, String? rev}) =>
+      _call('GET', '/api/library', query: {'offset': '$offset', 'limit': '$limit', if (rev != null && rev.isNotEmpty) 'rev': rev}, overrideTimeout: const Duration(seconds: 60));
 
   /// URL base actual (para miniaturas/archivos) y cabeceras de autorización.
   Future<Uri> fileUri(String path, Map<String, String> query) async {

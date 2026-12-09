@@ -20,16 +20,39 @@ class PcPhotoCache {
   Directory? _base;
 
   Future<Directory> base() async => _base ??= await baseDirProvider();
+  final Map<String, Directory> _subs = {};
   Future<Directory> _sub(String name) async {
+    final known = _subs[name];
+    if (known != null && known.existsSync()) return known;
     final d = Directory('${(await base()).path}/$name');
     await d.create(recursive: true);
-    return d;
+    return _subs[name] = d;
   }
 
   static String _safe(String id) => id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
 
   Future<File> thumbFile(String id) async => File('${(await _sub('thumbs')).path}/${_safe(id)}.jpg');
-  Future<File> noThumbMarker(String id) async => File('${(await _sub('thumbs')).path}/${_safe(id)}.none');
+  // ".none2": las marcas antiguas (".none") eran de antes de que la laptop
+  // supiera hacer miniaturas de videos y HEIC, así que se ignoran.
+  Future<File> noThumbMarker(String id) async => File('${(await _sub('thumbs')).path}/${_safe(id)}.none2');
+  /// Vista grande (≈1920 px) para el visor: carga rápido y funciona con HEIC.
+  Future<File> previewFile(String id) async => File('${(await _sub('preview')).path}/${_safe(id)}.jpg');
+
+  Future<String?> loadRev() async {
+    try {
+      final f = File('${(await base()).path}/biblioteca.rev');
+      return await f.exists() ? (await f.readAsString()).trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveRev(String? rev) async {
+    if (rev == null || rev.isEmpty) return;
+    final b = await base();
+    await b.create(recursive: true);
+    await File('${b.path}/biblioteca.rev').writeAsString(rev);
+  }
   Future<File> fullFile(LibraryItem it) async {
     final ext = it.name.contains('.') ? it.name.substring(it.name.lastIndexOf('.')) : '';
     return File('${(await _sub('full')).path}/${_safe(it.id)}$ext');
@@ -80,15 +103,17 @@ class PcPhotoCache {
     try {
       await b.delete(recursive: true);
     } catch (_) {}
+    _subs.clear();
     return freed;
   }
 
   /// Mantiene la caché de fotos completas bajo [maxBytes] (borra las más antiguas).
   Future<void> trimFull({int maxBytes = 1024 * 1024 * 1024}) async {
-    final d = await _sub('full');
     final files = <File, FileStat>{};
-    await for (final e in d.list()) {
-      if (e is File) files[e] = await e.stat();
+    for (final name in ['full', 'preview']) {
+      await for (final e in (await _sub(name)).list()) {
+        if (e is File) files[e] = await e.stat();
+      }
     }
     var total = files.values.fold<int>(0, (s, st) => s + st.size);
     if (total <= maxBytes) return;
@@ -101,41 +126,121 @@ class PcPhotoCache {
   }
 }
 
-/// Descargas con un máximo de solicitudes simultáneas.
-class _Downloader {
-  static int _active = 0;
-  static final _queue = <Completer<void>>[];
+/// Se cancela cuando la miniatura sale de la pantalla antes de empezar a bajar.
+class GiPcCancel {
+  bool cancelled = false;
+  void Function()? _onCancel;
+  void cancel() {
+    cancelled = true;
+    _onCancel?.call();
+  }
+}
 
-  static Future<bool> fetch(SyncClient client, String path, Map<String, String> query, File target) async {
-    while (_active >= 6) {
-      final c = Completer<void>();
-      _queue.add(c);
-      await c.future;
+class GiPcCancelled implements Exception {
+  const GiPcCancelled();
+}
+
+/// Descargas desde la laptop por la red local:
+/// - una sola conexión persistente (keep-alive), sin abrir una nueva por foto;
+/// - dos carriles: el visor (prioridad alta) nunca espera a las miniaturas;
+/// - lo último pedido (lo que está en pantalla) va primero, y lo que ya se pasó
+///   al hacer scroll se descarta.
+class GiPcFetch {
+  static final HttpClient _http = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 5)
+    ..idleTimeout = const Duration(seconds: 30)
+    ..maxConnectionsPerHost = 12;
+  static const maxLow = 8, maxHigh = 3;
+  static int _low = 0, _high = 0;
+  static final List<(Completer<void>, GiPcCancel?)> _lowQ = [], _highQ = [];
+
+  static Future<void> _acquire(bool high, GiPcCancel? cancel) async {
+    if (cancel?.cancelled == true) throw const GiPcCancelled();
+    if (high ? _high < maxHigh : _low < maxLow) {
+      high ? _high++ : _low++;
+      return;
     }
-    _active++;
-    final http = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    final q = high ? _highQ : _lowQ;
+    final job = (Completer<void>(), cancel);
+    q.add(job);
+    cancel?._onCancel = () {
+      if (q.remove(job) && !job.$1.isCompleted) job.$1.completeError(const GiPcCancelled());
+    };
+    await job.$1.future; // el que libera nos pasa su lugar
+  }
+
+  static void _release(bool high) {
+    final q = high ? _highQ : _lowQ;
+    while (q.isNotEmpty) {
+      final j = q.removeLast();
+      if (j.$2?.cancelled == true) {
+        if (!j.$1.isCompleted) j.$1.completeError(const GiPcCancelled());
+        continue;
+      }
+      j.$1.complete();
+      return;
+    }
+    high ? _high-- : _low--;
+  }
+
+  /// true = descargado; false = la laptop no tiene ese recurso (404).
+  static Future<bool> fetch(SyncClient client, String path, Map<String, String> query, File target, {bool high = false, GiPcCancel? cancel}) async {
+    await _acquire(high, cancel);
     try {
+      if (cancel?.cancelled == true) throw const GiPcCancelled();
       final uri = await client.fileUri(path, query);
-      final req = await http.getUrl(uri).timeout(const Duration(seconds: 8));
+      final req = await _http.getUrl(uri).timeout(const Duration(seconds: 8));
       client.authHeaders.forEach(req.headers.set);
-      final res = await req.close().timeout(const Duration(seconds: 30));
+      final res = await req.close().timeout(const Duration(seconds: 60));
       if (res.statusCode == 404) {
         await res.drain<void>();
         return false;
       }
-      if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
+      if (res.statusCode != 200) {
+        await res.drain<void>().catchError((_) {});
+        throw HttpException('HTTP ${res.statusCode}');
+      }
       final part = File('${target.path}.part');
       final sink = part.openWrite();
-      await sink.addStream(res);
-      await sink.close();
+      try {
+        await sink.addStream(res).timeout(const Duration(minutes: 5));
+      } finally {
+        await sink.close();
+      }
       await part.rename(target.path);
       return true;
     } finally {
-      http.close(force: true);
-      _active--;
-      if (_queue.isNotEmpty) _queue.removeAt(0).complete();
+      _release(high);
     }
   }
+}
+
+/// Baja la lista de la laptop (sin volver a bajarla si no cambió). Devuelve null si no responde.
+Future<List<LibraryItem>?> fetchPcLibrary(SyncClient client) async {
+  final cache = PcPhotoCache.instance;
+  final rev = await cache.loadRev();
+  final all = <LibraryItem>[];
+  var offset = 0;
+  String? newRev;
+  while (true) {
+    final r = await client.library(offset: offset, limit: 2000, rev: offset == 0 ? rev : null);
+    if (r['unchanged'] == true) {
+      final cached = await cache.loadList();
+      if (cached.isNotEmpty) return cached;
+      // La caché se borró: pedir todo de nuevo.
+      await cache.saveRev('-');
+      return fetchPcLibrary(client);
+    }
+    newRev ??= r['rev'] as String?;
+    final page = (r['items'] as List? ?? const []).map(LibraryItem.fromJson).whereType<LibraryItem>().toList();
+    all.addAll(page);
+    offset += page.length;
+    final total = (r['total'] as num?)?.toInt() ?? all.length;
+    if (page.isEmpty || offset >= total || offset >= 200000) break;
+  }
+  await cache.saveList(all);
+  await cache.saveRev(newRev);
+  return all;
 }
 
 /// Fotos de la laptop: primero lo guardado en el celular y luego lo de la laptop si responde.
@@ -145,18 +250,8 @@ Future<(List<LibraryItem>, bool)> loadPcLibrary(SyncController c) async {
   final client = c.client;
   if (client == null) return (cached, false);
   try {
-    final all = <LibraryItem>[];
-    var offset = 0;
-    while (true) {
-      final r = await client.library(offset: offset, limit: 2000);
-      final page = (r['items'] as List? ?? const []).map(LibraryItem.fromJson).whereType<LibraryItem>().toList();
-      all.addAll(page);
-      offset += page.length;
-      final total = (r['total'] as num?)?.toInt() ?? all.length;
-      if (page.isEmpty || offset >= total || offset >= 100000) break;
-    }
-    await PcPhotoCache.instance.saveList(all);
-    return (all, true);
+    final all = await fetchPcLibrary(client);
+    return (all ?? cached, true);
   } on SyncException {
     return (cached, false);
   }
@@ -175,6 +270,7 @@ class GiPcPhotosPage extends StatefulWidget {
 class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
   SyncController get c => widget.controller ?? SyncController.instance;
   List<LibraryItem> _items = [];
+  final ScrollController _scroll = ScrollController();
   bool _online = false;
   bool _loading = true;
   String? _error;
@@ -183,6 +279,12 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -208,17 +310,7 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
       return;
     }
     try {
-      final all = <LibraryItem>[];
-      var offset = 0;
-      while (true) {
-        final r = await client.library(offset: offset, limit: 2000);
-        final page = (r['items'] as List? ?? const []).map(LibraryItem.fromJson).whereType<LibraryItem>().toList();
-        all.addAll(page);
-        offset += page.length;
-        final total = (r['total'] as num?)?.toInt() ?? all.length;
-        if (page.isEmpty || offset >= total || offset >= 100000) break;
-      }
-      await PcPhotoCache.instance.saveList(all);
+      final all = await fetchPcLibrary(client) ?? _items;
       unawaited(PcPhotoCache.instance.trimFull());
       if (!mounted) return;
       setState(() {
@@ -279,7 +371,14 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
       ),
       body: RefreshIndicator(
         onRefresh: _refresh,
-        child: CustomScrollView(
+        // Barra para saltar rápido entre miles de fotos.
+        child: Scrollbar(
+          controller: _scroll,
+          interactive: true,
+          thickness: 8,
+          radius: const Radius.circular(8),
+          child: CustomScrollView(
+          controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverToBoxAdapter(child: _StatusBar(online: _online, loading: _loading, count: _items.length, error: _error, pcName: c.pcName)),
@@ -322,6 +421,7 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
             ],
             const SliverToBoxAdapter(child: SizedBox(height: 40)),
           ],
+          ),
         ),
       ),
     );
@@ -370,6 +470,7 @@ class GiPcThumb extends StatefulWidget {
 class GiPcThumbState extends State<GiPcThumb> {
   File? _file;
   bool _none = false;
+  GiPcCancel? _cancel;
 
   @override
   void initState() {
@@ -380,33 +481,50 @@ class GiPcThumbState extends State<GiPcThumb> {
   @override
   void didUpdateWidget(covariant GiPcThumb old) {
     super.didUpdateWidget(old);
-    if (old.online != widget.online && _file == null && !_none) _resolve();
+    if (old.item.id != widget.item.id) {
+      _cancel?.cancel();
+      _file = null;
+      _none = false;
+      _resolve();
+    } else if (old.online != widget.online && _file == null && !_none) {
+      _resolve();
+    }
+  }
+
+  @override
+  void dispose() {
+    // Ya no está en pantalla: si aún no empezó a bajar, se descarta.
+    _cancel?.cancel();
+    super.dispose();
   }
 
   Future<void> _resolve() async {
     final cache = PcPhotoCache.instance;
-    final f = await cache.thumbFile(widget.item.id);
+    final id = widget.item.id;
+    final f = await cache.thumbFile(id);
     if (await f.exists()) {
       if (mounted) setState(() => _file = f);
       return;
     }
-    if (await (await cache.noThumbMarker(widget.item.id)).exists()) {
+    if (await (await cache.noThumbMarker(id)).exists()) {
       if (mounted) setState(() => _none = true);
       return;
     }
     final client = widget.controller.client;
-    if (!widget.online || client == null || widget.item.kind != MediaKind.image) {
-      if (widget.item.kind != MediaKind.image && mounted) setState(() => _none = true);
+    if (!widget.online || client == null || !mounted) return;
+    final kind = widget.item.kind;
+    if (kind != MediaKind.image && kind != MediaKind.video) {
+      setState(() => _none = true);
       return;
     }
+    final cancel = _cancel = GiPcCancel();
     try {
-      final ok = await _Downloader.fetch(client, '/api/thumb', {'id': widget.item.id}, f);
-      if (!mounted) return;
+      final ok = await GiPcFetch.fetch(client, '/api/thumb', {'id': id}, f, cancel: cancel);
       if (ok) {
-        setState(() => _file = f);
+        if (mounted && widget.item.id == id) setState(() => _file = f);
       } else {
-        await (await cache.noThumbMarker(widget.item.id)).writeAsString('');
-        setState(() => _none = true);
+        await (await cache.noThumbMarker(id)).writeAsString('');
+        if (mounted && widget.item.id == id) setState(() => _none = true);
       }
     } catch (_) {}
   }
@@ -425,11 +543,25 @@ class GiPcThumbState extends State<GiPcThumb> {
   }
 }
 
+/// Pide por adelantado la vista grande de una foto (las vecinas en el visor).
+Future<void> giPrefetchPreview(SyncController c, LibraryItem it) async {
+  final client = c.client;
+  if (client == null || it.kind != MediaKind.image) return;
+  final f = await PcPhotoCache.instance.previewFile(it.id);
+  if (await f.exists()) return;
+  try {
+    await GiPcFetch.fetch(client, '/api/preview', {'id': it.id}, f);
+  } catch (_) {}
+}
+
 class _Placeholder extends StatelessWidget {
   final IconData icon;
   const _Placeholder({required this.icon});
   @override
-  Widget build(BuildContext context) => Container(color: Colors.black12, child: Icon(icon, color: Colors.black38));
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(color: dark ? Colors.white10 : Colors.black12, child: Icon(icon, color: dark ? Colors.white38 : Colors.black38));
+  }
 }
 
 /// Visor a pantalla completa (deslizar entre fotos, zoom con dos dedos).
@@ -447,6 +579,19 @@ class GiPcViewer extends StatefulWidget {
 class _GiPcViewerState extends State<GiPcViewer> {
   late final PageController _pc = PageController(initialPage: widget.index);
   late int _index = widget.index;
+
+  @override
+  void initState() {
+    super.initState();
+    _prefetch(widget.index);
+  }
+
+  void _prefetch(int i) {
+    if (!widget.online) return;
+    for (final j in [i + 1, i - 1, i + 2]) {
+      if (j >= 0 && j < widget.items.length) unawaited(giPrefetchPreview(widget.controller, widget.items[j]));
+    }
+  }
 
   @override
   void dispose() {
@@ -468,7 +613,10 @@ class _GiPcViewerState extends State<GiPcViewer> {
       body: PageView.builder(
         controller: _pc,
         itemCount: widget.items.length,
-        onPageChanged: (i) => setState(() => _index = i),
+        onPageChanged: (i) {
+          setState(() => _index = i);
+          _prefetch(i);
+        },
         itemBuilder: (context, i) => _FullItem(item: widget.items[i], controller: widget.controller, online: widget.online),
       ),
     );
@@ -487,39 +635,82 @@ class _FullItem extends StatefulWidget {
 
 class _FullItemState extends State<_FullItem> {
   File? _file;
+  File? _thumb;
   String? _error;
   bool _loading = false;
+  bool _original = false;
 
   @override
   void initState() {
     super.initState();
+    _loadThumb();
     if (widget.item.kind == MediaKind.image) _loadImage();
   }
 
+  Future<void> _loadThumb() async {
+    final t = await PcPhotoCache.instance.thumbFile(widget.item.id);
+    if (t.existsSync() && mounted) setState(() => _thumb = t);
+  }
+
   Future<void> _loadImage() async {
-    final f = await PcPhotoCache.instance.fullFile(widget.item);
-    if (await f.exists()) {
-      if (mounted) setState(() => _file = f);
-      return;
-    }
-    final client = widget.controller.client;
-    if (client == null || !widget.online) {
-      // Sin conexión: mostrar al menos la miniatura guardada.
-      final t = await PcPhotoCache.instance.thumbFile(widget.item.id);
+    final cache = PcPhotoCache.instance;
+    final full = await cache.fullFile(widget.item);
+    if (await full.exists()) {
       if (mounted) {
         setState(() {
-          _file = t.existsSync() ? t : null;
-          _error = 'Sin conexión con la laptop: esta foto no está guardada en el celular.';
+          _file = full;
+          _original = true;
         });
       }
       return;
     }
+    final preview = await cache.previewFile(widget.item.id);
+    if (await preview.exists()) {
+      if (mounted) setState(() => _file = preview);
+      return;
+    }
+    final client = widget.controller.client;
+    if (client == null || !widget.online) {
+      if (mounted) setState(() => _error = 'Sin conexión con la laptop: esta foto no está guardada en el celular.');
+      return;
+    }
     setState(() => _loading = true);
     try {
-      await _Downloader.fetch(client, '/api/file', {'id': widget.item.id}, f);
-      if (mounted) setState(() => _file = f);
+      // Primero la vista grande (rápida); si la laptop no la puede hacer, el original.
+      if (await GiPcFetch.fetch(client, '/api/preview', {'id': widget.item.id}, preview, high: true)) {
+        if (mounted) setState(() => _file = preview);
+      } else {
+        await GiPcFetch.fetch(client, '/api/file', {'id': widget.item.id}, full, high: true);
+        if (mounted) {
+          setState(() {
+            _file = full;
+            _original = true;
+          });
+        }
+      }
     } catch (e) {
       if (mounted) setState(() => _error = 'No se pudo abrir: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Baja el archivo original (máxima calidad para hacer zoom).
+  Future<void> loadOriginal() async {
+    final client = widget.controller.client;
+    if (client == null || !widget.online || _original) return;
+    final full = await PcPhotoCache.instance.fullFile(widget.item);
+    setState(() => _loading = true);
+    try {
+      if (!await full.exists()) await GiPcFetch.fetch(client, '/api/file', {'id': widget.item.id}, full, high: true);
+      if (mounted) {
+        setState(() {
+          _file = full;
+          _original = true;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = 'No se pudo bajar el original: $e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -547,21 +738,37 @@ class _FullItemState extends State<_FullItem> {
   @override
   Widget build(BuildContext context) {
     if (widget.item.kind == MediaKind.video) {
-      return Center(
+      return Stack(fit: StackFit.expand, children: [
+        if (_thumb != null) Opacity(opacity: .55, child: Image.file(_thumb!, fit: BoxFit.contain)),
+        Center(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           IconButton(key: const Key('btnPlayPcVideo'), iconSize: 96, color: Colors.white, onPressed: _playVideo, icon: const Icon(Icons.play_circle_fill_rounded)),
           const Text('Reproducir video', style: TextStyle(color: Colors.white)),
           if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: Colors.white70), textAlign: TextAlign.center)),
         ]),
-      );
+        ),
+      ]);
     }
     return Stack(fit: StackFit.expand, children: [
+      // Mientras llega la vista grande se ve la miniatura (nunca pantalla negra).
+      if (_file == null && _thumb != null) Image.file(_thumb!, fit: BoxFit.contain, gaplessPlayback: true),
       if (_file != null)
         InteractiveViewer(
           maxScale: 8,
-          child: Image.file(_file!, fit: BoxFit.contain, errorBuilder: (_, _, _) => const Center(child: Text('Formato no compatible para vista previa', style: TextStyle(color: Colors.white70)))),
+          child: Image.file(_file!, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, _, _) => const Center(child: Text('Formato no compatible para vista previa', style: TextStyle(color: Colors.white70)))),
         ),
       if (_loading) const Center(child: CircularProgressIndicator()),
+      if (_file != null && !_original && widget.online && !_loading)
+        Positioned(
+          right: 12,
+          bottom: 24,
+          child: FilledButton.tonalIcon(
+            key: const Key('btnPcOriginal'),
+            onPressed: loadOriginal,
+            icon: const Icon(Icons.hd_rounded),
+            label: Text('Original · ${formatBytes(widget.item.size)}'),
+          ),
+        ),
       if (_error != null)
         Positioned(
           left: 16,

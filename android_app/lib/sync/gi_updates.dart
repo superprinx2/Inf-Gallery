@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:aves/sync/gi_style.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
@@ -10,7 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Versión de Inf Gallery (se compara con la última publicada en GitHub).
-const String kGiVersion = '1.7.3';
+const String kGiVersion = '1.7.4';
 
 enum GiUpdateState { idle, checking, upToDate, available, downloading, readyToInstall, error }
 
@@ -195,16 +196,28 @@ class GiUpdateTile extends StatelessWidget {
           GiUpdateState.error => u.error ?? 'Error',
           GiUpdateState.idle => 'Se revisa sola al abrir la app',
         };
+        final ok = u.state == GiUpdateState.upToDate;
         return Card(
+          elevation: 0,
+          margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+          color: giCardColor(context),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           child: ListTile(
-            leading: const Icon(Icons.system_update_alt_rounded),
-            title: Text('Actualizaciones · Inf Gallery ${u.current}'),
-            subtitle: Text(status, key: const Key('giUpdateStatus')),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            leading: const GiIconBadge(icon: Icons.system_update_alt_rounded, gradient: GiColors.gradient),
+            title: const Text('Actualizaciones', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700)),
+            subtitle: Text.rich(
+              TextSpan(children: [
+                TextSpan(text: 'Inf Gallery ${u.current} · '),
+                TextSpan(text: status, style: TextStyle(color: ok ? GiColors.green : null, fontWeight: ok ? FontWeight.w600 : null)),
+              ]),
+              key: const Key('giUpdateStatus'),
+            ),
             trailing: u.state == GiUpdateState.downloading
                 ? SizedBox(width: 32, height: 32, child: CircularProgressIndicator(value: u.progress))
                 : u.state == GiUpdateState.available
                     ? FilledButton(key: const Key('giBtnTileUpdate'), onPressed: () => u.updateNow(context), child: const Text('Actualizar'))
-                    : TextButton(
+                    : FilledButton.tonal(
                         key: const Key('giBtnCheckUpdates'),
                         onPressed: u.state == GiUpdateState.checking ? null : () => u.checkNow(context),
                         child: const Text('Buscar'),

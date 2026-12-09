@@ -8,6 +8,7 @@ import 'package:gi_core/gi_core.dart';
 import '../google/chrome_launcher.dart';
 import '../google/google_photos_source.dart';
 import 'system_info.dart';
+import 'win_thumbnails.dart';
 
 /// Almacenamiento de ajustes (SharedPreferences en la app, memoria en pruebas).
 abstract class SettingsStore {
@@ -433,9 +434,32 @@ class AppController extends ChangeNotifier implements SyncHost {
       _meta = null;
     }
     _library = LibraryIndex(path, metadata: _meta);
-    _thumbnails = ThumbnailService(path);
+    _thumbnails?.stopWarmUp();
+    _thumbnails = ThumbnailService(path, native: thumbnailMaker);
     progress = EngineProgress(migrated: _ledger!.migratedCount, bytes: _ledger!.totalBytesSaved);
     unawaited(_fillMetadata(path));
+    unawaited(_warmThumbnails());
+  }
+
+  /// Motor de miniaturas de Windows (fotos, HEIC y videos). Se puede cambiar en pruebas.
+  @visibleForTesting
+  static Future<List<int>?> Function(String path, int side)? thumbnailMaker = WinThumbnails.make;
+
+  /// Prepara en segundo plano las miniaturas de toda la carpeta, para que el
+  /// celular las vea al instante.
+  bool _warming = false;
+  Future<void> _warmThumbnails() async {
+    final lib = _library, th = _thumbnails;
+    if (lib == null || th == null || _warming || thumbnailMaker == null) return;
+    _warming = true;
+    try {
+      final items = await lib.items();
+      await th.warmUp([for (final it in items) lib.resolve(it.id)].whereType<File>().toList());
+      await th.trimPreviews();
+    } catch (_) {
+    } finally {
+      _warming = false;
+    }
   }
 
   /// Lee en segundo plano los datos (EXIF) de las fotos que aún no los tienen.
@@ -651,6 +675,8 @@ class AppController extends ChangeNotifier implements SyncHost {
       // Al terminar una migración, la próxima revisión automática será en [watchInterval].
       if (p.state == EngineState.finished) {
         lastWatch = DateTime.now();
+        _library?.invalidate();
+        unawaited(_warmThumbnails());
         if (_fullRunActive) {
           _fullRunActive = false;
           // Solo se da por terminada si de verdad no quedó nada en Google;
@@ -802,6 +828,7 @@ class AppController extends ChangeNotifier implements SyncHost {
   Future<void> dispose() async {
     _disposed = true;
     _ticker?.cancel();
+    _thumbnails?.stopWarmUp();
     await _disposeEngine();
     await _server?.stop();
     await _ledger?.close();

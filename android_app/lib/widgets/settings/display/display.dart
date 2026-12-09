@@ -1,3 +1,4 @@
+import 'package:aves/sync/gi_style.dart';
 import 'dart:async';
 
 import 'package:aves/model/device.dart';
@@ -23,7 +24,7 @@ class DisplaySection extends SettingsSection {
   @override
   Widget icon(BuildContext context) => SettingsTileLeading(
     icon: AIcons.display,
-    color: context.select<AvesColorsData, Color>((v) => v.display),
+    color: GiColors.blue,
   );
 
   @override

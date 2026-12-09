@@ -1,3 +1,4 @@
+import 'package:aves/sync/gi_style.dart';
 import 'package:aves/theme/durations.dart';
 import 'package:aves/theme/themes.dart';
 import 'package:aves/widgets/common/basic/divider.dart';
@@ -18,6 +19,9 @@ class const AvesExpansionTile({
   final ValueNotifier<String?>? expandedNotifier,
   final bool initiallyExpanded = false,
   final bool showHighlight = true,
+  /// Estilo de Inf Gallery: tarjeta redondeada, título en negrita y subtítulo.
+  final bool giStyle = false,
+  final String? subtitle,
   required final List<Widget> children,
 }) extends StatelessWidget {
   final String value = value ?? title;
@@ -32,6 +36,21 @@ class const AvesExpansionTile({
       enabled: enabled,
       showHighlight: showHighlight,
     );
+    if (giStyle) {
+      final textTheme = Theme.of(context).textTheme;
+      titleChild = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(title, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, letterSpacing: .1)),
+          if (subtitle != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(subtitle!, style: textTheme.bodySmall?.copyWith(color: textTheme.bodySmall?.color?.withValues(alpha: .7))),
+            ),
+        ],
+      );
+    }
     final _leading = leading;
     final _trailing = trailing;
     if (_leading != null || _trailing != null) {
@@ -39,7 +58,7 @@ class const AvesExpansionTile({
         children: [
           if (_leading != null) ...[
             _leading,
-            const SizedBox(width: 8),
+            SizedBox(width: giStyle ? 14 : 8),
           ],
           Expanded(child: titleChild),
           if (_trailing != null) ...[
@@ -61,8 +80,13 @@ class const AvesExpansionTile({
       title: titleChild,
       expandable: enabled,
       initiallyExpanded: initiallyExpanded,
-      finalPadding: const EdgeInsets.symmetric(vertical: 6.0),
-      baseColor: Themes.firstLayerColor(context),
+      finalPadding: giStyle ? const EdgeInsets.symmetric(vertical: 6.0, horizontal: 4) : const EdgeInsets.symmetric(vertical: 6.0),
+      initialPadding: giStyle ? const EdgeInsets.symmetric(vertical: 5.0, horizontal: 4) : EdgeInsets.zero,
+      contentPadding: giStyle ? const EdgeInsets.symmetric(horizontal: 14, vertical: 6) : null,
+      borderRadius: giStyle ? const BorderRadius.all(Radius.circular(20)) : const BorderRadius.all(Radius.circular(8.0)),
+      elevation: giStyle ? 0 : 2.0,
+      baseColor: giStyle ? giCardColor(context) : Themes.firstLayerColor(context),
+      expandedColor: giStyle ? giCardColor(context) : null,
       expandedTextColor: colorScheme.onSurface,
       duration: animationDuration,
       shadowColor: theme.shadowColor,

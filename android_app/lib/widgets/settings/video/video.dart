@@ -1,3 +1,4 @@
+import 'package:aves/sync/gi_style.dart';
 import 'dart:async';
 
 import 'package:aves/model/filters/mime.dart';
@@ -32,7 +33,7 @@ class VideoSection({
   @override
   Widget icon(BuildContext context) => SettingsTileLeading(
     icon: AIcons.video,
-    color: context.select<AvesColorsData, Color>((v) => v.video),
+    color: GiColors.orange,
   );
 
   @override
