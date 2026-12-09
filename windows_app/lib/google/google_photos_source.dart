@@ -64,7 +64,7 @@ class GooglePhotosSource implements CloudSource, RecentCloudSource {
 
   Future<bool> browserAlive() => _browser.isAlive();
 
-  Future<void> openBrowser({bool minimized = false}) async {
+  Future<void> openBrowser({bool minimized = false, String? accountHint}) async {
     if (await _browser.isAlive()) {
       // Ya está abierto: traer/abrir pestaña de Google Fotos.
       final ts = await _browser.targets();
@@ -78,7 +78,7 @@ class GooglePhotosSource implements CloudSource, RecentCloudSource {
       }
       return;
     }
-    await ChromeLauncher.launch(port: port, minimized: minimized);
+    await ChromeLauncher.launch(url: ChromeLauncher.signInUrlFor(accountHint), port: port, minimized: minimized);
     for (var i = 0; i < 40; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       if (await _browser.isAlive()) return;
@@ -219,12 +219,19 @@ async (rpcid, payloadJson) => {
 
   @override
   Future<CloudPage> listPage(String? cursor) async {
-    final data = await rpc('lcxiM', [cursor, null, 500, null, 1, 3]);
-    final rawItems = _at<List>(data, [0]) ?? const [];
-    final items = rawItems.map(parseLibraryItem).whereType<CloudItem>().toList();
-    final next = _at<String>(data, [1]);
-    return CloudPage(items, next);
+    final c = LibraryCursor.decode(cursor);
+    Object? data = await rpc('lcxiM', c.request());
+    var items = _itemsOf(data);
+    // Si el identificador de página no avanzó (o no devolvió nada), se sigue por fecha.
+    if (c.pageId != null && c.lastTs != null && (items.isEmpty || items.first.id == c.firstId)) {
+      final byDate = LibraryCursor(lastTs: c.lastTs, firstId: c.firstId);
+      data = await rpc('lcxiM', byDate.request());
+      items = _itemsOf(data);
+    }
+    return CloudPage(items, LibraryCursor.next(c, data, items)?.encode());
   }
+
+  List<CloudItem> _itemsOf(Object? data) => (_at<List>(data, [0]) ?? const []).map(parseLibraryItem).whereType<CloudItem>().toList();
 
   /// Lo subido más recientemente primero (para traer fotos nuevas).
   @override
@@ -250,7 +257,7 @@ async (rpcid, payloadJson) => {
       final filler = List<Object?>.filled(36, null)
         ..[24] = []
         ..[35] = [];
-      Map<String, (String?, int?)> info = {};
+      Map<String, ({String? name, int? size, String? desc, int? tz, int? uploaded, int? taken})> info = {};
       try {
         final data = await rpc('EWgK9e', [
           [
@@ -262,7 +269,15 @@ async (rpcid, payloadJson) => {
         for (final it in list) {
           final key = _at<String>(it, [0]);
           if (key == null) continue;
-          info[key] = (_at<String>(it, [1, 3]), _at<num>(it, [1, 9])?.toInt());
+          final d = _at<String>(it, [1, 2]);
+          info[key] = (
+            name: _at<String>(it, [1, 3]),
+            size: _at<num>(it, [1, 9])?.toInt(),
+            desc: d != null && d.trim().isNotEmpty ? d.trim() : null,
+            tz: _at<num>(it, [1, 7])?.toInt(),
+            uploaded: _at<num>(it, [1, 8])?.toInt(),
+            taken: _at<num>(it, [1, 6])?.toInt(),
+          );
         }
       } on CloudAuthException {
         rethrow;
@@ -271,7 +286,14 @@ async (rpcid, payloadJson) => {
       }
       for (final e in chunk) {
         final inf = info[e.id];
-        out.add(e.copyWith(fileName: inf?.$1, size: inf?.$2));
+        out.add(e.copyWith(
+          fileName: inf?.name,
+          size: inf?.size,
+          description: inf?.desc,
+          tzOffsetMinutes: inf?.tz == null ? null : inf!.tz! ~/ 60000,
+          uploaded: inf?.uploaded == null ? null : DateTime.fromMillisecondsSinceEpoch(inf!.uploaded!),
+          taken: e.taken == null && inf?.taken != null ? DateTime.fromMillisecondsSinceEpoch(inf!.taken!) : null,
+        ));
       }
     }
     return out;
@@ -448,5 +470,53 @@ async (rpcid, payloadJson) => {
     } catch (_) {
       return null;
     }
+  }
+}
+
+
+/// Posición en la biblioteca de Google Fotos (lcxiM devuelve 500 por página).
+///
+/// Google entrega un identificador de la página siguiente, pero no siempre: por eso
+/// también se guarda la fecha de la última foto y se continúa "desde esa fecha hacia
+/// atrás" hasta que no queden más. Así nunca se queda en las primeras 500.
+class LibraryCursor {
+  static const pageSize = 500;
+  final String? pageId;
+  final int? lastTs;
+  final String? firstId;
+  const LibraryCursor({this.pageId, this.lastTs, this.firstId});
+
+  static LibraryCursor decode(String? raw) {
+    if (raw == null || raw.isEmpty) return const LibraryCursor();
+    if (raw.startsWith('{')) {
+      try {
+        final j = jsonDecode(raw) as Map;
+        return LibraryCursor(pageId: j['p'] as String?, lastTs: (j['t'] as num?)?.toInt(), firstId: j['f'] as String?);
+      } catch (_) {}
+    }
+    return LibraryCursor(pageId: raw); // formato antiguo: solo el identificador
+  }
+
+  String encode() => jsonEncode({'p': pageId, 't': lastTs, 'f': firstId});
+
+  /// Carga útil de lcxiM: [página, fecha, tamaño, null, 1, origen].
+  List<Object?> request() => pageId != null ? [pageId, null, pageSize, null, 1, 3] : [null, lastTs, pageSize, null, 1, 3];
+
+  /// Cursor de la página siguiente, o null si ya no hay más.
+  static LibraryCursor? next(LibraryCursor prev, Object? data, List<CloudItem> items) {
+    if (items.isEmpty) return null;
+    final pid = GooglePhotosSource._at<String>(data, [1]);
+    final rawTs = GooglePhotosSource._at<Object>(data, [2]);
+    var ts = rawTs is num ? rawTs.toInt() : (rawTs is String ? int.tryParse(rawTs) : null);
+    final dated = items.where((i) => i.taken != null).map((i) => i.taken!.millisecondsSinceEpoch);
+    if (dated.isNotEmpty) {
+      final oldest = dated.reduce((a, b) => a < b ? a : b);
+      if (ts == null || oldest < ts) ts = oldest;
+    }
+    if (pid == null && ts == null) return null;
+    // Por fecha: la misma página otra vez significa que hay que retroceder 1 ms.
+    if (pid == null && prev.pageId == null && items.first.id == prev.firstId && ts != null) ts -= 1;
+    if (pid == null && ts != null && prev.lastTs != null && ts > prev.lastTs!) return null; // no retrocede: fin
+    return LibraryCursor(pageId: (pid == null || pid.isEmpty) ? null : pid, lastTs: ts, firstId: items.first.id);
   }
 }

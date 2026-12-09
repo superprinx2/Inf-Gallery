@@ -138,6 +138,30 @@ class _Downloader {
   }
 }
 
+/// Fotos de la laptop: primero lo guardado en el celular y luego lo de la laptop si responde.
+/// Devuelve (fotos, conectado).
+Future<(List<LibraryItem>, bool)> loadPcLibrary(SyncController c) async {
+  final cached = await PcPhotoCache.instance.loadList();
+  final client = c.client;
+  if (client == null) return (cached, false);
+  try {
+    final all = <LibraryItem>[];
+    var offset = 0;
+    while (true) {
+      final r = await client.library(offset: offset, limit: 2000);
+      final page = (r['items'] as List? ?? const []).map(LibraryItem.fromJson).whereType<LibraryItem>().toList();
+      all.addAll(page);
+      offset += page.length;
+      final total = (r['total'] as num?)?.toInt() ?? all.length;
+      if (page.isEmpty || offset >= total || offset >= 100000) break;
+    }
+    await PcPhotoCache.instance.saveList(all);
+    return (all, true);
+  } on SyncException {
+    return (cached, false);
+  }
+}
+
 /// Pantalla "Fotos en mi PC".
 class GiPcPhotosPage extends StatefulWidget {
   static const routeName = '/gi_pc_photos';
@@ -288,7 +312,7 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
                         onTap: () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => GiPcViewer(items: _items, index: _items.indexOf(it), controller: c, online: _online),
                         )),
-                        child: _PcThumb(item: it, controller: c, online: _online),
+                        child: GiPcThumb(item: it, controller: c, online: _online),
                       );
                     },
                     childCount: g.value.length,
@@ -333,17 +357,17 @@ class _StatusBar extends StatelessWidget {
   }
 }
 
-class _PcThumb extends StatefulWidget {
+class GiPcThumb extends StatefulWidget {
   final LibraryItem item;
   final SyncController controller;
   final bool online;
-  const _PcThumb({required this.item, required this.controller, required this.online});
+  const GiPcThumb({super.key, required this.item, required this.controller, required this.online});
 
   @override
-  State<_PcThumb> createState() => _PcThumbState();
+  State<GiPcThumb> createState() => GiPcThumbState();
 }
 
-class _PcThumbState extends State<_PcThumb> {
+class GiPcThumbState extends State<GiPcThumb> {
   File? _file;
   bool _none = false;
 
@@ -354,7 +378,7 @@ class _PcThumbState extends State<_PcThumb> {
   }
 
   @override
-  void didUpdateWidget(covariant _PcThumb old) {
+  void didUpdateWidget(covariant GiPcThumb old) {
     super.didUpdateWidget(old);
     if (old.online != widget.online && _file == null && !_none) _resolve();
   }

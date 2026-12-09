@@ -51,19 +51,13 @@ class EntrySetActions {
   ];
 
   // `null` items are converted to dividers
+  // Inf Gallery: menú de "Colección" reducido a lo esencial
   static const pageBrowsing = <EntrySetAction?>[
     .searchCollection,
-    .toggleLayoutBar,
-    .toggleTitleSearch,
-    .addDynamicAlbum,
-    .addShortcut,
-    .setHome,
     null,
     .map,
     .slideshow,
-    .stats,
     null,
-    .rescan,
     .emptyBin,
   ];
 

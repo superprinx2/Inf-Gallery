@@ -227,12 +227,94 @@ void main() {
     await boot(t);
     await t.tap(find.byKey(const Key('btnOpenGallery')));
     await settle(t);
-    await t.tap(find.text('Google Fotos'));
+    await t.tap(find.byKey(const Key('tabGoogle')));
     await settle(t);
     expect(find.text('Mis fotos de Google'), findsOneWidget);
     await t.tap(find.byKey(const Key('btnCloudBack')));
     await settle(t);
     expect(find.text('Mis fotos'), findsOneWidget);
+    await shutdown(t);
+  });
+
+  testWidgets('pestañas de la ventana principal: Inicio · Galería · Google Fotos · Limpieza', (t) async {
+    await boot(t);
+    expect(find.byKey(const Key('btnStart')), findsOneWidget);
+    await t.tap(find.byKey(const Key('btnOpenGallery')));
+    await settle(t);
+    expect(find.text('Mis fotos'), findsOneWidget);
+    expect(find.byKey(const Key('galleryTile_navidad.jpg')), findsOneWidget);
+    await t.tap(find.byKey(const Key('tabGoogle')));
+    await settle(t);
+    expect(find.text('Mis fotos de Google'), findsOneWidget);
+    await t.tap(find.byKey(const Key('tabCleanup')));
+    await settle(t);
+    expect(find.text('Asistente de limpieza'), findsWidgets);
+    expect(find.byKey(const Key('btnCleanupScan')), findsOneWidget);
+    // "Volver" regresa a la pestaña anterior
+    await t.tap(find.byKey(const Key('btnCleanupBack')));
+    await settle(t);
+    expect(find.text('Mis fotos de Google'), findsOneWidget);
+    await t.tap(find.byKey(const Key('tabHome')));
+    await settle(t);
+    expect(find.byKey(const Key('btnStart')), findsOneWidget);
+    // La galería conserva su estado al volver
+    await t.tap(find.byKey(const Key('btnOpenGallery')));
+    await settle(t, 5);
+    expect(find.byKey(const Key('galleryTile_navidad.jpg')), findsOneWidget);
+    await shutdown(t);
+  });
+
+  testWidgets('filtros con metadatos: fotos, videos, cámara y ubicación', (t) async {
+    await boot(t);
+    await t.runAsync(() async {
+      final im = img.Image(width: 80, height: 60);
+      img.fill(im, color: img.ColorRgb8(10, 200, 120));
+      im.exif.imageIfd['Make'] = img.IfdValueAscii('samsung');
+      im.exif.imageIfd['Model'] = img.IfdValueAscii('Galaxy S23');
+      im.exif.exifIfd['DateTimeOriginal'] = img.IfdValueAscii('2022:02:14 18:30:00');
+      im.exif.gpsIfd.setGpsLocation(latitude: -12.12, longitude: -77.03);
+      final f = File(p.join(tmp.path, '2022', '02-Febrero', 'playa.jpg'));
+      await f.parent.create(recursive: true);
+      await f.writeAsBytes(img.encodeJpg(im));
+      // Volver a abrir la carpeta: lee en segundo plano los datos de las fotos nuevas.
+      await controller.chooseDestination(tmp.path);
+      for (var i = 0; i < 200 && controller.metadata?['2022/02-Febrero/playa.jpg']?.camera == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+    });
+    expect(controller.metadata!['2022/02-Febrero/playa.jpg']!.camera, 'Samsung Galaxy S23');
+    await t.tap(find.byKey(const Key('btnOpenGallery')));
+    await settle(t);
+    // La fecha sale del EXIF (14 de febrero de 2022), no de cuándo se copió el archivo.
+    expect(find.text('Febrero 2022'), findsOneWidget);
+    await t.tap(find.byKey(const Key('filterVideos')));
+    await settle(t, 5);
+    expect(find.byKey(const Key('galleryTile_clip.mp4')), findsOneWidget);
+    expect(find.byKey(const Key('galleryTile_navidad.jpg')), findsNothing);
+    await t.tap(find.byKey(const Key('filterPhotos')));
+    await settle(t, 5);
+    expect(find.byKey(const Key('galleryTile_clip.mp4')), findsNothing);
+    expect(find.byKey(const Key('galleryTile_navidad.jpg')), findsOneWidget);
+    await t.tap(find.byKey(const Key('filterAll')));
+    await t.tap(find.byKey(const Key('filterPlaces')));
+    await settle(t, 5);
+    expect(find.byKey(const Key('galleryTile_playa.jpg')), findsOneWidget);
+    expect(find.byKey(const Key('galleryTile_navidad.jpg')), findsNothing);
+    await t.tap(find.byKey(const Key('filterPlaces')));
+    await t.tap(find.byKey(const Key('filterCamera')));
+    await settle(t, 5);
+    await t.tap(find.byKey(const Key('camera_Samsung Galaxy S23')));
+    await settle(t, 5);
+    expect(find.byKey(const Key('galleryTile_playa.jpg')), findsOneWidget);
+    expect(find.byKey(const Key('galleryTile_navidad.jpg')), findsNothing);
+    // Buscar por cámara también funciona
+    await t.tap(find.byKey(const Key('galleryTile_playa.jpg')));
+    await settle(t, 10);
+    expect(find.byKey(const Key('viewerCamera')), findsOneWidget);
+    expect(find.byKey(const Key('viewerPlace')), findsOneWidget);
+    expect(find.text('80 × 60 px'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(t, 5);
     await shutdown(t);
   });
 }

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -38,6 +39,42 @@ class ChromeLauncher {
   /// Lanza el navegador. Devuelve el proceso o lanza [StateError] si no hay navegador.
   /// Pantalla de inicio de sesión de Google que, al terminar, sigue a Google Fotos.
   static const signInUrl = 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fphotos.google.com%2F';
+
+  /// Inicio de sesión con la cuenta ya elegida (la de tu Chrome): Google solo pide confirmarla.
+  static String signInUrlFor(String? email) =>
+      email == null || email.isEmpty ? signInUrl : '$signInUrl&Email=${Uri.encodeQueryComponent(email)}&login_hint=${Uri.encodeQueryComponent(email)}';
+
+  /// Cuentas de Google con las que ya entraste en tu Chrome (o Edge) de siempre.
+  /// Solo lee el archivo "Local State" (lista de perfiles); nunca toca contraseñas ni cookies.
+  /// La más usada va primero.
+  static List<String> browserAccounts({String? localAppData}) {
+    final local = localAppData ?? Platform.environment['LOCALAPPDATA'] ?? '';
+    if (local.isEmpty) return const [];
+    final out = <String>[];
+    for (final dir in [
+      p.join(local, 'Google', 'Chrome', 'User Data'),
+      p.join(local, 'Microsoft', 'Edge', 'User Data'),
+      p.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data'),
+    ]) {
+      try {
+        final f = File(p.join(dir, 'Local State'));
+        if (!f.existsSync()) continue;
+        final j = jsonDecode(f.readAsStringSync());
+        final profile = j is Map ? j['profile'] : null;
+        if (profile is! Map) continue;
+        final cache = profile['info_cache'];
+        if (cache is! Map) continue;
+        final last = profile['last_used'];
+        final keys = cache.keys.map((e) => '$e').toList()..sort((a, b) => a == last ? -1 : (b == last ? 1 : a.compareTo(b)));
+        for (final k in keys) {
+          final info = cache[k];
+          final mail = info is Map ? info['user_name'] : null;
+          if (mail is String && mail.contains('@') && !out.contains(mail)) out.add(mail);
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
 
   static Future<Process> launch({String url = signInUrl, int port = debugPort, bool minimized = false}) async {
     final exe = findBrowser();

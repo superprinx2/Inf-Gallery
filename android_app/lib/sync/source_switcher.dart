@@ -1,6 +1,9 @@
 import 'package:aves/sync/google_photos_page.dart';
 import 'package:aves/sync/pc_photos_page.dart';
 import 'package:aves/sync/sync_page.dart' show GiColors;
+import 'package:aves/sync/unified_page.dart';
+
+export 'package:aves/sync/unified_page.dart' show GiPhoneItem, GiSourcePrefs, GiUnifiedPage, openGiSources, showGiSourcePicker;
 import 'package:material_ui/material_ui.dart';
 
 /// Dónde están las fotos que estás viendo.
@@ -73,34 +76,87 @@ class GiSourceSwitcher extends StatelessWidget {
 }
 
 
-/// Botón de la barra superior de "Colección": filtra por ubicación del contenido.
+/// Botón de la barra superior de "Colección": "¿Dónde quieres ver tus fotos?"
+/// Celular · Laptop · Google Fotos, con casillas (uno, varios o los tres).
 class GiSourceMenuButton extends StatelessWidget {
-  const GiSourceMenuButton({super.key});
+  /// Fotos del celular para la vista combinada.
+  final List<GiPhoneItem> Function()? phoneItems;
+  const GiSourceMenuButton({super.key, this.phoneItems});
 
   @override
   Widget build(BuildContext context) {
-    return PopupMenuButton<GiSource>(
+    return IconButton(
       key: const Key('giSourceMenu'),
-      tooltip: 'Ubicación de las fotos',
+      tooltip: '¿Dónde quieres ver tus fotos?',
       icon: const Icon(Icons.cloud_sync_rounded),
-      onSelected: (s) => const GiSourceSwitcher()._go(context, s),
-      itemBuilder: (context) => const [
-        PopupMenuItem(
-          key: Key('menuSourcePhone'),
-          value: GiSource.phone,
-          child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.smartphone_rounded), title: Text('En el celular'), trailing: Icon(Icons.check_rounded)),
-        ),
-        PopupMenuItem(
-          key: Key('menuSourceGoogle'),
-          value: GiSource.google,
-          child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.cloud_rounded), title: Text('En Google Fotos')),
-        ),
-        PopupMenuItem(
-          key: Key('menuSourcePc'),
-          value: GiSource.pc,
-          child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.laptop_windows_rounded), title: Text('En mi PC')),
-        ),
-      ],
+      onPressed: () async {
+        final sel = await showGiSourcePicker(context);
+        if (sel == null || !context.mounted) return;
+        await openGiSources(context, sel, phoneItems: phoneItems);
+      },
+    );
+  }
+}
+
+
+/// Título de "Colección" con flecha ▾: al tocarlo eliges de dónde ver tus fotos
+/// (Celular · Laptop · Google Fotos). Debajo, en pequeño, lo que tienes elegido.
+class GiCollectionTitle extends StatefulWidget {
+  final Widget title;
+  final List<GiPhoneItem> Function()? phoneItems;
+  const GiCollectionTitle({super.key, required this.title, this.phoneItems});
+
+  @override
+  State<GiCollectionTitle> createState() => _GiCollectionTitleState();
+}
+
+class _GiCollectionTitleState extends State<GiCollectionTitle> {
+  Set<GiSource>? _sources;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final s = await GiSourcePrefs.load();
+    if (mounted) setState(() => _sources = s);
+  }
+
+  static String describe(Set<GiSource> s) => [
+        if (s.contains(GiSource.phone)) 'Celular',
+        if (s.contains(GiSource.pc)) 'Laptop',
+        if (s.contains(GiSource.google)) 'Google Fotos',
+      ].join(' · ');
+
+  Future<void> _tap() async {
+    final sel = await showGiSourcePicker(context);
+    if (sel == null || !mounted) return;
+    setState(() => _sources = sel);
+    await openGiSources(context, sel, phoneItems: widget.phoneItems);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _sources;
+    return InkWell(
+      key: const Key('giCollectionTitle'),
+      borderRadius: BorderRadius.circular(12),
+      onTap: _tap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              widget.title,
+              if (s != null)
+                Text(describe(s), key: const Key('giCollectionSources'), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            ]),
+          ),
+          const Icon(Icons.expand_more_rounded, key: Key('giCollectionArrow')),
+        ]),
+      ),
     );
   }
 }

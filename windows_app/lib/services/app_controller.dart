@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:gi_core/gi_core.dart';
 
+import '../google/chrome_launcher.dart';
 import '../google/google_photos_source.dart';
 import 'system_info.dart';
 
@@ -24,7 +25,7 @@ class MemorySettings implements SettingsStore {
 
 /// Lo que la app necesita de Google Fotos (permite una versión falsa en pruebas).
 abstract class GoogleConnector implements CloudSource, RecentCloudSource {
-  Future<void> openBrowser({bool minimized = false});
+  Future<void> openBrowser({bool minimized = false, String? accountHint});
 
   /// Bytes JPEG de una miniatura de Google Fotos (con la sesión del usuario).
   Future<List<int>?> fetchThumb(String url);
@@ -82,6 +83,10 @@ class AppController extends ChangeNotifier implements SyncHost {
   DeleteMode deleteMode = DeleteMode.trash;
   late String _token;
 
+  /// Fotos que se descargan a la vez (1–20).
+  int concurrency = 20;
+  static const concurrencyChoices = [1, 5, 10, 20];
+
   // ----- red / emparejamiento
   SyncServer? _server;
   List<String> ips = [];
@@ -93,6 +98,12 @@ class AppController extends ChangeNotifier implements SyncHost {
   // ----- Google
   GoogleConnState googleState = GoogleConnState.disconnected;
   String? googleAccount;
+
+  /// La cuenta de Google de tu Chrome de siempre: se usa para entrar sin escribir el correo.
+  String get chromeAccount => _chromeAccount ??= (chromeAccountsOverride ?? ChromeLauncher.browserAccounts)().firstOrNull ?? '';
+  String? _chromeAccount;
+  @visibleForTesting
+  static List<String> Function()? chromeAccountsOverride;
   String? googleError;
   bool openingBrowser = false;
 
@@ -113,6 +124,16 @@ class AppController extends ChangeNotifier implements SyncHost {
   // ----- biblioteca para el celular
   LibraryIndex? _library;
   ThumbnailService? _thumbnails;
+  MetadataStore? _meta;
+
+  /// Metadatos de las fotos de la carpeta (fecha real, cámara, lugar…).
+  MetadataStore? get metadata => _meta;
+
+  // ----- retomar sola la migración tras cerrar el programa o reiniciar la laptop
+  bool _resumeBrowserOpened = false;
+  DateTime? _lastResumeAttempt;
+  bool get willResume => settings.getString('resumeMigration') == '1';
+  bool _fullRunActive = false;
 
   // ----- un celular intentó conectarse con un código viejo
   DateTime? unauthorizedAt;
@@ -213,6 +234,7 @@ class AppController extends ChangeNotifier implements SyncHost {
       } catch (_) {}
     }
     deleteMode = DeleteModeX.parse(settings.getString('deleteMode'));
+    concurrency = (int.tryParse(settings.getString('concurrency') ?? '') ?? 20).clamp(1, 20);
     final savedDevice = settings.getString('device');
     if (savedDevice != null) {
       try {
@@ -289,6 +311,7 @@ class AppController extends ChangeNotifier implements SyncHost {
             }
           }
         }
+        await _maybeResume();
         await _maybeWatch();
       }
       _notify();
@@ -296,6 +319,28 @@ class AppController extends ChangeNotifier implements SyncHost {
     } finally {
       _ticking = false;
     }
+  }
+
+  /// Si la migración estaba en curso cuando se cerró el programa (o se apagó la
+  /// laptop), la retoma sola donde se quedó. Si falló por internet o sesión, lo
+  /// vuelve a intentar cada 10 minutos.
+  Future<void> _maybeResume() async {
+    if (!willResume || destinationRoot == null || isMigrating || _watchRunning) return;
+    if (progress.state == EngineState.paused || progress.state == EngineState.pausing) return;
+    if (_lastResumeAttempt != null && DateTime.now().difference(_lastResumeAttempt!) < const Duration(minutes: 10)) return;
+    if (googleState == GoogleConnState.disconnected && settings.getString('googleEverLoggedIn') == '1') {
+      if (!_resumeBrowserOpened) {
+        _resumeBrowserOpened = true;
+        try {
+          await google.openBrowser(minimized: true);
+        } catch (_) {}
+      }
+      return;
+    }
+    if (googleState != GoogleConnState.loggedIn) return;
+    if (startProblem() != null) return;
+    _lastResumeAttempt = DateTime.now();
+    await startMigration(resuming: true);
   }
 
   /// Revisa Google Fotos cada [watchInterval] y trae automáticamente lo nuevo.
@@ -357,6 +402,7 @@ class AppController extends ChangeNotifier implements SyncHost {
   }
 
   Future<void> setAutoStart(bool v) async {
+    await settings.setString('autoStartChosen', '1');
     final ok = autoStartWriter == null ? false : await autoStartWriter!(v);
     if (ok) autoStart = v;
     _notify();
@@ -373,11 +419,64 @@ class AppController extends ChangeNotifier implements SyncHost {
     _cleanupSub = null;
     _cleanup = null;
     await _ledger?.close();
+    await _meta?.close();
     destinationRoot = path;
     _ledger = await Ledger.open(path);
-    _library = LibraryIndex(path);
+    try {
+      _meta = await MetadataStore.open(path);
+    } catch (_) {
+      _meta = null;
+    }
+    _library = LibraryIndex(path, metadata: _meta);
     _thumbnails = ThumbnailService(path);
     progress = EngineProgress(migrated: _ledger!.migratedCount, bytes: _ledger!.totalBytesSaved);
+    unawaited(_fillMetadata(path));
+  }
+
+  /// Lee en segundo plano los datos (EXIF) de las fotos que aún no los tienen.
+  Future<void> _fillMetadata(String path) async {
+    final meta = _meta, lib = _library;
+    if (meta == null || lib == null) return;
+    try {
+      final items = await lib.items();
+      final n = await meta.fillMissing(items.map((e) => e.relPath), stop: () => _disposed || destinationRoot != path);
+      if (n > 0 && destinationRoot == path) {
+        lib.invalidate();
+        _notify();
+      }
+    } catch (_) {}
+  }
+
+  /// Copia que ya esté en la carpeta (mismo nombre y tamaño exacto).
+  Future<File?> _findExisting(CloudItem item) async {
+    final lib = _library, root = destinationRoot;
+    if (lib == null || root == null || item.fileName == null || item.size == null) return null;
+    final items = await lib.items();
+    if (!identical(items, _bySizeFor)) {
+      _bySizeFor = items;
+      _bySize = {for (final it in items) '${it.name.toLowerCase()}|${it.size}': it.relPath};
+    }
+    final rel = _bySize['${DestinationLayout.sanitizeFileName(item.fileName!).toLowerCase()}|${item.size}'];
+    return rel == null ? null : File('$root${Platform.pathSeparator}$rel');
+  }
+
+  List<LibraryItem>? _bySizeFor;
+  Map<String, String> _bySize = {};
+
+  /// Guarda los metadatos de una foto recién migrada: los de Google y su EXIF.
+  Future<void> _saveMetadata(CloudItem item, File file) async {
+    final meta = _meta, root = destinationRoot;
+    if (meta == null || root == null) return;
+    final rel = file.path.substring(root.length).replaceAll(RegExp(r'^[\\/]+'), '');
+    final exif = await MetadataReader.read(file, rel);
+    await meta.put(exif.merge(MediaMetadata(
+      relPath: rel,
+      cloudId: item.id,
+      taken: item.taken,
+      tzOffsetMinutes: item.tzOffsetMinutes,
+      uploaded: item.uploaded,
+      description: item.description,
+    )));
   }
 
   Future<String?> chooseDestination(String path) async {
@@ -402,6 +501,13 @@ class AppController extends ChangeNotifier implements SyncHost {
     folderLayout = layout;
     await settings.setString('layout', layout.id);
     await _disposeEngine();
+    _notify();
+  }
+
+  Future<void> setConcurrency(int n) async {
+    concurrency = n.clamp(1, 20);
+    _engine?.concurrency = concurrency;
+    await settings.setString('concurrency', '$concurrency');
     _notify();
   }
 
@@ -432,7 +538,8 @@ class AppController extends ChangeNotifier implements SyncHost {
     googleError = null;
     _notify();
     try {
-      await google.openBrowser();
+      final hint = chromeAccount;
+      await google.openBrowser(accountHint: hint.isEmpty ? null : hint);
       final (state, account) = await google.checkState();
       googleState = state == GoogleConnState.disconnected ? GoogleConnState.browserOpen : state;
       googleAccount = account;
@@ -494,7 +601,7 @@ class AppController extends ChangeNotifier implements SyncHost {
     return null;
   }
 
-  Future<String?> startMigration() async {
+  Future<String?> startMigration({bool resuming = false}) async {
     final problem = startProblem();
     if (problem != null) {
       progress = EngineProgress(state: EngineState.error, migrated: progress.migrated, bytes: progress.bytes, message: problem, log: progress.log);
@@ -503,7 +610,16 @@ class AppController extends ChangeNotifier implements SyncHost {
     }
     if (isMigrating) return null;
     await settings.setString('migrationStarted', '1');
+    await settings.setString('resumeMigration', '1');
+    // Para seguir tras reiniciar la laptop el programa debe abrirse con Windows
+    // (si el usuario no lo desactivó a propósito).
+    if (!resuming && !autoStart && settings.getString('autoStartChosen') == null && autoStartWriter != null) {
+      try {
+        if (await autoStartWriter!(true)) autoStart = true;
+      } catch (_) {}
+    }
     _ensureEngine();
+    _fullRunActive = true;
     unawaited(_engine!.start().whenComplete(() {
       _library?.invalidate();
     }));
@@ -518,18 +634,30 @@ class AppController extends ChangeNotifier implements SyncHost {
       layout: DestinationLayout(destinationRoot!, folderLayout),
       deleteMode: deleteMode,
       freeBytes: () async => SystemInfo.freeBytes(destinationRoot!),
+      concurrency: concurrency,
+      findExisting: _findExisting,
+      onSaved: _saveMetadata,
     );
     _engine!.deleteMode = deleteMode;
+    _engine!.concurrency = concurrency;
     _engineSub ??= _engine!.progress.listen((p) {
       progress = p;
       // Al terminar una migración, la próxima revisión automática será en [watchInterval].
-      if (p.state == EngineState.finished) lastWatch = DateTime.now();
+      if (p.state == EngineState.finished) {
+        lastWatch = DateTime.now();
+        if (_fullRunActive) {
+          _fullRunActive = false;
+          settings.setString('resumeMigration', null);
+        }
+      }
       if (p.state == EngineState.needsLogin) googleState = GoogleConnState.browserOpen;
       _notify();
     });
   }
 
   Future<void> pauseMigration() async {
+    // El usuario pausó: no se retoma sola hasta que pulse "Continuar".
+    await settings.setString('resumeMigration', null);
     _engine?.pause();
     _notify();
   }
@@ -668,6 +796,7 @@ class AppController extends ChangeNotifier implements SyncHost {
     await _disposeEngine();
     await _server?.stop();
     await _ledger?.close();
+    await _meta?.close();
     await google.dispose();
     super.dispose();
   }

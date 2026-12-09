@@ -21,7 +21,32 @@ import 'theme.dart';
 typedef FolderPicker = Future<String?> Function();
 typedef FolderOpener = Future<void> Function(String path);
 
-class HomePage extends StatelessWidget {
+/// Pestañas de la ventana principal: Inicio · Galería · Google Fotos · Limpieza.
+class HomeTabs extends InheritedWidget {
+  final int current;
+  final void Function(int tab) go;
+  final VoidCallback back;
+  const HomeTabs({super.key, required this.current, required this.go, required this.back, required super.child});
+
+  static const home = 0, gallery = 1, google = 2, cleanup = 3;
+
+  static HomeTabs? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<HomeTabs>();
+
+  @override
+  bool updateShouldNotify(HomeTabs old) => old.current != current;
+}
+
+/// "Volver": dentro de una pestaña regresa a la anterior; en una ventana aparte, la cierra.
+void goBackFrom(BuildContext context) {
+  final tabs = HomeTabs.maybeOf(context);
+  if (tabs != null) {
+    tabs.back();
+  } else {
+    Navigator.of(context).maybePop();
+  }
+}
+
+class HomePage extends StatefulWidget {
   final AppController controller;
   final FolderPicker pickFolder;
   final FolderOpener openFolder;
@@ -30,22 +55,66 @@ class HomePage extends StatelessWidget {
   const HomePage({super.key, required this.controller, required this.pickFolder, required this.openFolder, this.updates});
 
   @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int _tab = HomeTabs.home;
+  int _previous = HomeTabs.home;
+  final Set<int> _built = {HomeTabs.home};
+
+  void _go(int t) {
+    if (t == _tab) return;
+    setState(() {
+      _previous = _tab;
+      _tab = t;
+      _built.add(t);
+    });
+  }
+
+  void _back() => _go(_previous == _tab ? HomeTabs.home : _previous);
+
+  @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        return Scaffold(
-          body: Container(
-            decoration: const BoxDecoration(
-              gradient: RadialGradient(center: Alignment(-0.9, -1.1), radius: 1.6, colors: [Color(0xFF2A1748), GiColors.bg]),
+    final controller = widget.controller;
+    return HomeTabs(
+      current: _tab,
+      go: _go,
+      back: _back,
+      child: Scaffold(
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: RadialGradient(center: Alignment(-0.9, -1.1), radius: 1.6, colors: [Color(0xFF2A1748), GiColors.bg]),
+          ),
+          child: SafeArea(
+            child: Column(
+              children: [
+                ListenableBuilder(listenable: controller, builder: (context, _) => _TopBar(controller: controller, updates: widget.updates, tab: _tab, onTab: _go)),
+                if (widget.updates != null) ListenableBuilder(listenable: widget.updates!, builder: (context, _) => UpdateBanner(updates: widget.updates!)),
+                Expanded(
+                  child: IndexedStack(
+                    index: _tab,
+                    children: [
+                      ListenableBuilder(listenable: controller, builder: (context, _) => _homeBody()),
+                      _built.contains(HomeTabs.gallery) ? GalleryPage(controller: controller, launcher: debugGalleryLauncher ?? defaultFileLauncher, embedded: true) : const SizedBox(),
+                      _built.contains(HomeTabs.google) ? GooglePhotosPage(controller: controller, embedded: true) : const SizedBox(),
+                      _built.contains(HomeTabs.cleanup) ? CleanupPage(controller: controller, embedded: true) : const SizedBox(),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            child: SafeArea(
-              child: Column(
-                children: [
-                  _TopBar(controller: controller, updates: updates),
-                  if (updates != null) ListenableBuilder(listenable: updates!, builder: (context, _) => UpdateBanner(updates: updates!)),
-                  Expanded(
-                    child: LayoutBuilder(builder: (context, c) {
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _homeBody() {
+    final controller = widget.controller;
+    final pickFolder = widget.pickFolder;
+    final openFolder = widget.openFolder;
+    return LayoutBuilder(builder: (context, c) {
                       final wide = c.maxWidth > 980;
                       final left = _PairingColumn(controller: controller);
                       final right = _MigrationColumn(controller: controller, pickFolder: pickFolder, openFolder: openFolder);
@@ -62,22 +131,16 @@ class HomePage extends StatelessWidget {
                               )
                             : Column(children: [left, const SizedBox(height: 22), right]),
                       );
-                    }),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
+    });
   }
 }
 
 class _TopBar extends StatelessWidget {
   final AppController controller;
   final UpdateController? updates;
-  const _TopBar({required this.controller, this.updates});
+  final int tab;
+  final void Function(int) onTab;
+  const _TopBar({required this.controller, this.updates, required this.tab, required this.onTab});
 
   @override
   Widget build(BuildContext context) {
@@ -99,12 +162,15 @@ class _TopBar extends StatelessWidget {
               ],
             ),
           ),
-          FilledButton.icon(
-            key: const Key('btnOpenGallery'),
-            onPressed: () => openGallery(context, controller),
-            style: FilledButton.styleFrom(backgroundColor: GiColors.violet, foregroundColor: Colors.white),
-            icon: const Icon(Icons.photo_library_rounded),
-            label: const Text('Ver mis fotos'),
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(color: GiColors.card, borderRadius: BorderRadius.circular(16)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              _TabButton(key: const Key('tabHome'), icon: Icons.home_rounded, label: 'Inicio', selected: tab == HomeTabs.home, onTap: () => onTab(HomeTabs.home)),
+              _TabButton(key: const Key('btnOpenGallery'), icon: Icons.photo_library_rounded, label: 'Galería', selected: tab == HomeTabs.gallery, onTap: () => onTab(HomeTabs.gallery)),
+              _TabButton(key: const Key('tabGoogle'), icon: Icons.cloud_rounded, label: 'Google Fotos', selected: tab == HomeTabs.google, onTap: () => onTab(HomeTabs.google)),
+              _TabButton(key: const Key('tabCleanup'), icon: Icons.auto_awesome_rounded, label: 'Limpieza', selected: tab == HomeTabs.cleanup, onTap: () => onTab(HomeTabs.cleanup)),
+            ]),
           ),
           const SizedBox(width: 8),
           IconButton(
@@ -118,6 +184,38 @@ class _TopBar extends StatelessWidget {
       ),
     );
   }
+}
+
+class _TabButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  const _TabButton({super.key, required this.icon, required this.label, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: label,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(gradient: selected ? GiColors.brandGradient : null, borderRadius: BorderRadius.circular(12)),
+            child: LayoutBuilder(builder: (context, _) {
+              final narrow = MediaQuery.sizeOf(context).width < 1100;
+              return Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: 18, color: selected ? Colors.white : GiColors.textDim),
+                if (!narrow || selected) ...[
+                  const SizedBox(width: 6),
+                  Text(label, style: TextStyle(fontWeight: selected ? FontWeight.w800 : FontWeight.w600, color: selected ? Colors.white : GiColors.textDim)),
+                ],
+              ]);
+            }),
+          ),
+        ),
+      );
 }
 
 class _PairingColumn extends StatelessWidget {
@@ -419,9 +517,20 @@ class _GoogleCard extends StatelessWidget {
             Text(c.googleError!, style: const TextStyle(color: GiColors.red)),
           ],
           const SizedBox(height: 12),
+          if (state != GoogleConnState.loggedIn && c.chromeAccount.isNotEmpty) ...[
+            Row(key: const Key('chromeAccountHint'), children: [
+              const Icon(Icons.account_circle_rounded, size: 18, color: GiColors.cyan),
+              const SizedBox(width: 6),
+              Expanded(child: Text('Se usará la cuenta de tu Chrome: ${c.chromeAccount}', style: const TextStyle(fontWeight: FontWeight.w600))),
+            ]),
+            const SizedBox(height: 6),
+          ],
           Text(
-            'Se abre una ventana de inicio de sesión de Google. Entra con tu Gmail (el programa nunca ve tu contraseña). '
-            'Al terminar, la ventana se oculta sola y el programa trabaja en segundo plano.',
+            c.chromeAccount.isNotEmpty
+                ? 'Tu correo ya viene puesto: solo confírmalo (contraseña, PIN/huella de Windows o el aviso en tu celular). '
+                    'Se hace UNA sola vez: el programa recuerda la sesión. Nunca ve tu contraseña.'
+                : 'Se abre una ventana de inicio de sesión de Google. Entra con tu Gmail (el programa nunca ve tu contraseña). '
+                    'Se hace una sola vez: después el programa recuerda la sesión y trabaja en segundo plano.',
             style: TextStyle(color: GiColors.textDim.withValues(alpha: 0.9), fontSize: 12.5, height: 1.35),
           ),
           const SizedBox(height: 12),
@@ -434,14 +543,14 @@ class _GoogleCard extends StatelessWidget {
             ),
             FilledButton.icon(
               key: const Key('btnOpenCleanup'),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CleanupPage(controller: c))),
+              onPressed: () => HomeTabs.maybeOf(context)?.go(HomeTabs.cleanup),
               style: FilledButton.styleFrom(backgroundColor: GiColors.cyan, foregroundColor: Colors.black),
               icon: const Icon(Icons.auto_awesome_rounded),
               label: const Text('Asistente de limpieza'),
             ),
             FilledButton.icon(
               key: const Key('btnOpenCloud'),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => GooglePhotosPage(controller: c))),
+              onPressed: () => HomeTabs.maybeOf(context)?.go(HomeTabs.google),
               style: FilledButton.styleFrom(backgroundColor: GiColors.violet, foregroundColor: Colors.white),
               icon: const Icon(Icons.photo_library_rounded),
               label: const Text('Ver mis fotos de Google'),
@@ -518,6 +627,7 @@ class _ProgressCard extends StatelessWidget {
                       _Stat(label: 'Errores', value: '${p.failed}', color: p.failed > 0 ? GiColors.red : GiColors.textDim, icon: Icons.error_rounded),
                       _Stat(label: 'Transferido', value: SystemInfo.formatBytes(p.bytes), color: GiColors.violet, icon: Icons.download_rounded),
                       if (running) _Stat(label: 'Velocidad', value: '${SystemInfo.formatBytes(p.bytesPerSecond)}/s', color: GiColors.orange, icon: Icons.speed_rounded),
+                      if (running && p.active > 1) _Stat(key: const Key('statActive'), label: 'A la vez', value: '${p.active} fotos', color: GiColors.amber, icon: Icons.bolt_rounded),
                       if (running && eta != null) _Stat(label: 'Tiempo restante', value: SystemInfo.formatDuration(eta), color: GiColors.pink, icon: Icons.timer_rounded),
                     ]),
                   ],
@@ -530,7 +640,7 @@ class _ProgressCard extends StatelessWidget {
             Row(children: [
               const Icon(Icons.image_rounded, size: 18, color: GiColors.textDim),
               const SizedBox(width: 8),
-              Expanded(child: Text(p.currentName!, overflow: TextOverflow.ellipsis)),
+              Expanded(child: Text(p.active > 1 ? 'Bajando ${p.active} fotos a la vez · ${p.currentName!}' : p.currentName!, overflow: TextOverflow.ellipsis)),
               if (p.currentTotal != null) Text('${SystemInfo.formatBytes(p.currentReceived)} / ${SystemInfo.formatBytes(p.currentTotal!)}', style: const TextStyle(color: GiColors.textDim)),
             ]),
             const SizedBox(height: 6),
@@ -713,7 +823,7 @@ class _Stat extends StatelessWidget {
   final String value;
   final Color color;
   final IconData icon;
-  const _Stat({required this.label, required this.value, required this.color, required this.icon});
+  const _Stat({super.key, required this.label, required this.value, required this.color, required this.icon});
 
   @override
   Widget build(BuildContext context) {

@@ -8,6 +8,7 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import 'ledger.dart';
+import 'media_metadata.dart';
 import 'media_verifier.dart';
 
 /// Una foto o video guardado en la carpeta de la laptop.
@@ -18,17 +19,49 @@ class LibraryItem {
   final int size;
   final DateTime date;
   final MediaKind kind;
+  /// Cámara ("Samsung Galaxy S23"), si se conoce.
+  final String? camera;
+  final double? latitude;
+  final double? longitude;
+  final int? width;
+  final int? height;
+  final String? description;
 
-  const LibraryItem({required this.id, required this.relPath, required this.name, required this.size, required this.date, required this.kind});
+  const LibraryItem({
+    required this.id,
+    required this.relPath,
+    required this.name,
+    required this.size,
+    required this.date,
+    required this.kind,
+    this.camera,
+    this.latitude,
+    this.longitude,
+    this.width,
+    this.height,
+    this.description,
+  });
 
-  Map<String, Object?> toJson() => {
-        'id': id,
-        'name': name,
-        'folder': p.dirname(relPath) == '.' ? '' : p.dirname(relPath).replaceAll('\\', '/'),
-        'size': size,
-        'date': date.millisecondsSinceEpoch,
-        'kind': kind.name,
-      };
+  bool get hasLocation => latitude != null && longitude != null;
+
+  Map<String, Object?> toJson() {
+    final m = <String, Object?>{
+      'id': id,
+      'name': name,
+      'folder': p.dirname(relPath) == '.' ? '' : p.dirname(relPath).replaceAll('\\', '/'),
+      'size': size,
+      'date': date.millisecondsSinceEpoch,
+      'kind': kind.name,
+      'camera': camera,
+      'lat': latitude,
+      'lon': longitude,
+      'w': width,
+      'h': height,
+      'desc': description,
+    };
+    m.removeWhere((_, v) => v == null);
+    return m;
+  }
 
   static LibraryItem? fromJson(Object? j) {
     if (j is! Map) return null;
@@ -42,6 +75,12 @@ class LibraryItem {
       size: size.toInt(),
       date: DateTime.fromMillisecondsSinceEpoch(date.toInt()),
       kind: MediaKind.values.where((k) => k.name == kind).firstOrNull ?? MediaKind.unknown,
+      camera: j['camera'] is String ? j['camera'] as String : null,
+      latitude: (j['lat'] as num?)?.toDouble(),
+      longitude: (j['lon'] as num?)?.toDouble(),
+      width: (j['w'] as num?)?.toInt(),
+      height: (j['h'] as num?)?.toInt(),
+      description: j['desc'] is String ? j['desc'] as String : null,
     );
   }
 }
@@ -54,7 +93,10 @@ class LibraryIndex {
   DateTime? _scannedAt;
   Future<void>? _scanning;
 
-  LibraryIndex(this.root, {this.maxAge = const Duration(seconds: 30)});
+  /// Metadatos (fecha real, cámara, lugar). Opcional.
+  MetadataStore? metadata;
+
+  LibraryIndex(this.root, {this.maxAge = const Duration(seconds: 30), this.metadata});
 
   static String idFor(String relPath) => base64Url.encode(utf8.encode(relPath.replaceAll('\\', '/'))).replaceAll('=', '');
 
@@ -92,7 +134,21 @@ class LibraryIndex {
         if (kind == MediaKind.unknown) continue;
         try {
           final st = await e.stat();
-          out.add(LibraryItem(id: idFor(rel), relPath: rel, name: p.basename(rel), size: st.size, date: st.modified, kind: kind));
+          final m = metadata?[rel];
+          out.add(LibraryItem(
+            id: idFor(rel),
+            relPath: rel,
+            name: p.basename(rel),
+            size: st.size,
+            date: m?.taken ?? st.modified,
+            kind: kind,
+            camera: m?.camera,
+            latitude: m?.hasLocation == true ? m!.latitude : null,
+            longitude: m?.hasLocation == true ? m!.longitude : null,
+            width: m?.width,
+            height: m?.height,
+            description: m?.description,
+          ));
         } catch (_) {}
       }
     }

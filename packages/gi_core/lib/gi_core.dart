@@ -6,6 +6,7 @@ export 'src/destination_layout.dart';
 export 'src/file_dates.dart';
 export 'src/ledger.dart';
 export 'src/library.dart';
+export 'src/media_metadata.dart';
 export 'src/media_verifier.dart';
 export 'src/migration_engine.dart';
 export 'src/pairing.dart';

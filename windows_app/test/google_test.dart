@@ -5,8 +5,71 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galeria_infinite_pc/google/cdp.dart';
 import 'package:galeria_infinite_pc/google/chrome_launcher.dart';
 import 'package:galeria_infinite_pc/google/google_photos_source.dart';
+import 'package:gi_core/gi_core.dart';
+
+/// Biblioteca falsa de Google Fotos que responde lcxiM por fecha (más nuevas primero).
+class _FakeLibrary {
+  final List<(String, int)> items; // (id, fecha)
+  final bool givesPageId;
+  _FakeLibrary(int n, {this.givesPageId = false, int sameTsEvery = 0})
+      : items = List.generate(n, (i) => ('id$i', 1700000000000 - (sameTsEvery > 0 ? (i ~/ sameTsEvery) * 1000 : i * 1000)));
+
+  Object? lcxiM(List<Object?> req) {
+    final pageId = req[0] as String?;
+    final ts = req[1] as int?;
+    var start = 0;
+    if (pageId != null) {
+      start = int.parse(pageId);
+    } else if (ts != null) {
+      start = items.indexWhere((e) => e.$2 <= ts);
+      if (start < 0) return [[], null, null];
+    }
+    final page = items.skip(start).take(500).toList();
+    final raw = [for (final e in page) [e.$1, ['https://lh3/x'], e.$2, 'k${e.$1}']];
+    final more = start + 500 < items.length;
+    return [raw, givesPageId && more ? '${start + 500}' : null, page.isEmpty ? null : '${page.last.$2}'];
+  }
+
+  Set<String> readAll() {
+    final seen = <String>{};
+    String? cursor;
+    for (var guard = 0; guard < 100; guard++) {
+      final c = LibraryCursor.decode(cursor);
+      final data = lcxiM(c.request());
+      final list = (data as List)[0] as List;
+      final parsed = list.map(GooglePhotosSource.parseLibraryItem).whereType<CloudItem>().toList();
+      seen.addAll(parsed.map((e) => e.id));
+      cursor = LibraryCursor.next(c, data, parsed)?.encode();
+      if (cursor == null) return seen;
+    }
+    fail('la paginación no terminó');
+  }
+}
 
 void main() {
+  group('Paginación de la biblioteca (más de 500 fotos)', () {
+    test('sin identificador de página: continúa por fecha y trae todas', () {
+      expect(_FakeLibrary(1234).readAll().length, 1234);
+    });
+    test('con identificador de página: también trae todas', () {
+      expect(_FakeLibrary(10000, givesPageId: true).readAll().length, 10000);
+    });
+    test('10 000 fotos sin identificador', () {
+      expect(_FakeLibrary(10000).readAll().length, 10000);
+    });
+    test('ráfagas con la misma fecha no se pierden ni se repiten sin fin', () {
+      expect(_FakeLibrary(1500, sameTsEvery: 7).readAll().length, 1500);
+    });
+    test('biblioteca pequeña: una sola página', () {
+      expect(_FakeLibrary(30).readAll().length, 30);
+      expect(_FakeLibrary(0).readAll(), isEmpty);
+    });
+    test('cursor del formato anterior se entiende', () {
+      expect(LibraryCursor.decode('abc').pageId, 'abc');
+      expect(LibraryCursor.decode(null).request()[0], isNull);
+    });
+  });
+
   group('Lectura de respuestas de Google Fotos', () {
     test('elemento de biblioteca (formato lcxiM)', () {
       final raw = [
@@ -203,6 +266,32 @@ void main() {
       expect(state, GoogleConnState.disconnected);
       await expectLater(src.listPage(null), throwsA(anything));
       await src.dispose();
+    });
+  });
+
+  group('Cuenta de tu Chrome', () {
+    test('lee las cuentas de Local State (la más usada primero) y arma el inicio con el correo puesto', () async {
+      final dir = await Directory.systemTemp.createTemp('gi_ls');
+      final chrome = Directory('${dir.path}/Google/Chrome/User Data')..createSync(recursive: true);
+      File('${chrome.path}/Local State').writeAsStringSync(jsonEncode({
+        'profile': {
+          'last_used': 'Profile 1',
+          'info_cache': {
+            'Default': {'user_name': 'casa@gmail.com'},
+            'Profile 1': {'user_name': 'trabajo@gmail.com'},
+            'Profile 2': {'user_name': ''},
+          }
+        }
+      }));
+      final edge = Directory('${dir.path}/Microsoft/Edge/User Data')..createSync(recursive: true);
+      File('${edge.path}/Local State').writeAsStringSync('no es json');
+      expect(ChromeLauncher.browserAccounts(localAppData: dir.path), ['trabajo@gmail.com', 'casa@gmail.com']);
+      expect(ChromeLauncher.browserAccounts(localAppData: '${dir.path}/nada'), isEmpty);
+      final url = Uri.parse(ChromeLauncher.signInUrlFor('trabajo@gmail.com'));
+      expect(url.queryParameters['Email'], 'trabajo@gmail.com');
+      expect(url.queryParameters['continue'], 'https://photos.google.com/');
+      expect(ChromeLauncher.signInUrlFor(null), ChromeLauncher.signInUrl);
+      await dir.delete(recursive: true);
     });
   });
 }

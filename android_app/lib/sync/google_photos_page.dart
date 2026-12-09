@@ -341,7 +341,7 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
                     key: Key('gTile_$id'),
                     onTap: done ? null : () => setState(() => sel ? _selected.remove(id) : _selected.add(id)),
                     child: Stack(fit: StackFit.expand, children: [
-                      _GThumb(id: id, controller: c),
+                      GiCloudThumb(id: id, controller: c),
                       if (sel) Container(color: GiColors.violet.withValues(alpha: .35)),
                       if (it['video'] == true) const Positioned(left: 4, bottom: 4, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 20)),
                       Positioned(
@@ -380,15 +380,15 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
 }
 
 /// Miniatura pedida a la laptop (que la obtiene de Google con tu sesión).
-class _GThumb extends StatefulWidget {
+class GiCloudThumb extends StatefulWidget {
   final String id;
   final SyncController controller;
-  const _GThumb({required this.id, required this.controller});
+  const GiCloudThumb({super.key, required this.id, required this.controller});
   @override
-  State<_GThumb> createState() => _GThumbState();
+  State<GiCloudThumb> createState() => GiCloudThumbState();
 }
 
-class _GThumbState extends State<_GThumb> {
+class GiCloudThumbState extends State<GiCloudThumb> {
   static int _active = 0;
   static final _queue = <Completer<void>>[];
   Uint8List? _bytes;

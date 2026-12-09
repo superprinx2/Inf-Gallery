@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:aves/app_mode.dart';
 import 'package:aves/model/entry/entry.dart';
+import 'package:aves/model/entry/extensions/props.dart';
 import 'package:aves/model/filters/container/dynamic_album.dart';
 import 'package:aves/model/filters/container/set_and.dart';
 import 'package:aves/model/filters/trash.dart';
@@ -36,6 +37,7 @@ import 'package:aves/widgets/common/basic/popup/menu_row.dart';
 import 'package:aves/widgets/common/basic/text/fading_line.dart';
 import 'package:aves/widgets/common/extensions/build_context.dart';
 import 'package:aves/widgets/common/identity/buttons/captioned_button.dart';
+import 'package:aves/widgets/common/thumbnail/image.dart';
 import 'package:aves/widgets/common/tile_extent_controller.dart';
 import 'package:aves/widgets/dialogs/aves_dialog.dart';
 import 'package:aves/widgets/dialogs/change_layout_dialog.dart';
@@ -322,6 +324,19 @@ class _CollectionAppBarState extends State<CollectionAppBar> with RouteAware, Si
     );
   }
 
+  List<GiPhoneItem> _giPhoneItems() => source.visibleEntries
+      .map((e) => GiPhoneItem(
+            path: e.path,
+            name: e.bestTitle ?? '',
+            date: e.bestDate,
+            isVideo: e.isVideo,
+            size: e.sizeBytes ?? 0,
+            thumb: () => LayoutBuilder(
+              builder: (context, box) => ThumbnailImage(entry: e, extent: box.maxWidth, devicePixelRatio: MediaQuery.devicePixelRatioOf(context), fit: BoxFit.cover),
+            ),
+          ))
+      .toList();
+
   Widget _buildAppBarTitle(bool isSelecting) {
     final l10n = context.l10n;
     final appMode = context.watch<ValueNotifier<AppMode>>().value;
@@ -356,6 +371,10 @@ class _CollectionAppBarState extends State<CollectionAppBar> with RouteAware, Si
           title: title,
           source: source,
         );
+      }
+      // Inf Gallery: "Colección ▾" → elegir de dónde ver las fotos (Celular · Laptop · Google Fotos)
+      if (appMode.canNavigate && !appMode.isPickingMedia && !isTrash) {
+        return GiCollectionTitle(title: title, phoneItems: _giPhoneItems);
       }
       return InteractiveAppBarTitle(
         onTap: appMode.canNavigate ? _goToSearch : null,
@@ -393,8 +412,6 @@ class _CollectionAppBarState extends State<CollectionAppBar> with RouteAware, Si
             canApply: canApply,
           )
         : [
-            // Inf Gallery: filtro por ubicación (Celular / Google Fotos / Mi PC)
-            if (appMode.canNavigate && !isSelecting) const GiSourceMenuButton(),
             ..._buildMobileActions(
               context: context,
               appMode: appMode,

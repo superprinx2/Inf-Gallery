@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:aves/sync/google_phone_library.dart';
 import 'package:aves/sync/google_picker.dart';
 import 'package:aves/sync/google_picker_page.dart';
 import 'package:aves/sync/source_switcher.dart';
@@ -130,7 +131,7 @@ void main() {
   testWidgets('flujo completo: cuenta → selector → fotos verificadas en la laptop', (t) async {
     await boot(t);
     expect(find.byKey(const Key('pickIntro')), findsOneWidget);
-    await t.tap(find.byKey(const Key('btnPickSignIn')));
+    await t.tap(find.byKey(const Key('btnPickToLaptop')));
     await waitUntil(t, () => find.byKey(const Key('pickReady')).evaluate().isNotEmpty);
     expect(find.text('¡Cuenta conectada!'), findsOneWidget);
     await t.tap(find.byKey(const Key('btnOpenPicker')));
@@ -153,7 +154,7 @@ void main() {
   testWidgets('una descarga falla: las demás pasan y se informa', (t) async {
     await boot(t);
     google.failDownload = true;
-    await t.tap(find.byKey(const Key('btnPickSignIn')));
+    await t.tap(find.byKey(const Key('btnPickToLaptop')));
     await waitUntil(t, () => find.byKey(const Key('pickReady')).evaluate().isNotEmpty);
     await t.tap(find.byKey(const Key('btnOpenPicker')));
     google.itemsSet = true;
@@ -184,11 +185,53 @@ void main() {
     await shutdown(t);
   });
 
-  testWidgets('sin laptop vinculada: pide vincular antes de elegir', (t) async {
+  testWidgets('SIN laptop: entra con la cuenta del celular y las fotos se ven en la app', (t) async {
     await boot(t, paired: false);
-    expect(find.byKey(const Key('btnPickPair')), findsOneWidget);
-    expect(find.byKey(const Key('btnPickSignIn')), findsNothing);
+    final lib = GooglePhoneLibrary.instance;
+    await t.runAsync(() async {
+      lib.reset();
+      lib.baseDirProvider = () async => Directory('${tmp.path}/gfotos');
+    });
+    expect(find.byKey(const Key('btnPickSignIn')), findsOneWidget);
+    expect(find.byKey(const Key('btnPickToLaptop')), findsNothing);
+    expect(find.byKey(const Key('btnPickPair')), findsOneWidget, reason: 'vincular es opcional');
+    await t.tap(find.byKey(const Key('btnPickSignIn')));
+    await waitUntil(t, () => find.byKey(const Key('pickReady')).evaluate().isNotEmpty);
+    await t.tap(find.byKey(const Key('btnOpenPicker')));
+    google.itemsSet = true;
+    await waitUntil(t, () => find.byKey(const Key('pickDone')).evaluate().isNotEmpty, max: 800);
+    expect(find.textContaining('2 foto(s) nuevas ya se ven en tu galería'), findsOneWidget);
+    final items = await t.runAsync(() async {
+      lib.reset();
+      lib.baseDirProvider = () async => Directory('${tmp.path}/gfotos');
+      return lib.items();
+    });
+    expect(items!.map((e) => e.name), containsAll(['IMG_20210601_100000.jpg', 'playa.jpg']), reason: 'se recuerda al reabrir');
+    final thumbs = await t.runAsync(() async => [for (final i in items) await (await lib.thumbFile(i.id)).exists()]);
+    expect(thumbs, [true, true]);
+    expect(dir.listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.jpg')), isEmpty, reason: 'nada va a la laptop');
+    // Elegir otra vez las mismas no las duplica
+    await t.runAsync(() async {
+      final api = GooglePhotosPickerApi('token-ok', base: google.base);
+      final picked = await api.listItems('s1');
+      expect(await lib.addPicked(api, picked), 0);
+      api.close();
+    });
     await shutdown(t);
+  });
+
+  testWidgets('"Colección ▾": la flecha abre el selector de origen', (t) async {
+    HttpOverrides.global = null;
+    SharedPreferences.setMockInitialValues({'giSources': ['phone', 'google']});
+    await t.pumpWidget(MaterialApp(home: Scaffold(appBar: AppBar(title: const GiCollectionTitle(title: Text('Colección'))))));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('giCollectionArrow')), findsOneWidget);
+    expect(find.text('Celular · Google Fotos'), findsOneWidget);
+    await t.tap(find.byKey(const Key('giCollectionTitle')));
+    await t.pumpAndSettle();
+    expect(find.text('¿Dónde quieres ver tus fotos?'), findsOneWidget);
+    expect(t.widget<CheckboxListTile>(find.byKey(const Key('pickSource_google'))).value, isTrue);
+    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('menú de ubicación en la barra superior', (t) async {
@@ -197,16 +240,25 @@ void main() {
     await t.pumpWidget(MaterialApp(home: Scaffold(appBar: AppBar(title: const Text('Colección'), actions: const [GiSourceMenuButton()]))));
     await t.tap(find.byKey(const Key('giSourceMenu')));
     await t.pumpAndSettle();
-    expect(find.text('En el celular'), findsOneWidget);
-    expect(find.text('En Google Fotos'), findsOneWidget);
-    expect(find.text('En mi PC'), findsOneWidget);
-    await t.tap(find.text('En mi PC'));
+    expect(find.text('¿Dónde quieres ver tus fotos?'), findsOneWidget);
+    expect(find.byKey(const Key('pickSource_phone')), findsOneWidget);
+    expect(find.byKey(const Key('pickSource_pc')), findsOneWidget);
+    expect(find.byKey(const Key('pickSource_google')), findsOneWidget);
+    // Por defecto solo el celular está marcado.
+    expect(t.widget<CheckboxListTile>(find.byKey(const Key('pickSource_phone'))).value, isTrue);
+    expect(t.widget<CheckboxListTile>(find.byKey(const Key('pickSource_pc'))).value, isFalse);
+    // Marca también la laptop → vista combinada.
+    await t.tap(find.byKey(const Key('pickSource_pc')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('btnApplySources')));
     await t.pump();
     for (var i = 0; i < 10; i++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await t.pump(const Duration(milliseconds: 100));
     }
-    expect(find.text('Fotos en mi PC'), findsOneWidget);
+    expect(find.text('Todas mis fotos'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList('giSources'), containsAll(['phone', 'pc']));
     await t.pumpWidget(const SizedBox());
     for (var i = 0; i < 12; i++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));

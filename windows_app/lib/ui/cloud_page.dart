@@ -7,13 +7,16 @@ import 'package:gi_core/gi_core.dart';
 import '../google/google_photos_source.dart' show GoogleConnState;
 import '../services/app_controller.dart';
 import 'gallery_page.dart' show monthLabel;
+import 'home_page.dart' show goBackFrom;
 import 'theme.dart';
 
 /// "Mis fotos de Google": navegar las fotos guardadas en Google Fotos,
 /// ver cuáles ya están en la laptop (✓) y migrar las elegidas o todas.
 class GooglePhotosPage extends StatefulWidget {
   final AppController controller;
-  const GooglePhotosPage({super.key, required this.controller});
+  /// Dentro de la pestaña "Google Fotos" de la ventana principal.
+  final bool embedded;
+  const GooglePhotosPage({super.key, required this.controller, this.embedded = false});
 
   @override
   State<GooglePhotosPage> createState() => _CloudPageState();
@@ -122,7 +125,7 @@ class _CloudPageState extends State<GooglePhotosPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 20, 8),
             child: Row(children: [
-              IconButton(key: const Key('btnCloudBack'), tooltip: 'Volver', onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.arrow_back_rounded)),
+              IconButton(key: const Key('btnCloudBack'), tooltip: 'Volver', onPressed: () => goBackFrom(context), icon: const Icon(Icons.arrow_back_rounded)),
               const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.all(8),

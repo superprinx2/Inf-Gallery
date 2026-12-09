@@ -1,9 +1,12 @@
 import 'dart:io';
 
+import 'package:aves/sync/google_phone_library.dart';
 import 'package:aves/sync/google_photos_page.dart';
+import 'package:aves/sync/pc_photos_page.dart' show PcPhotoCache;
 import 'package:aves/sync/source_switcher.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:aves/sync/sync_page.dart';
+import 'package:aves/sync/unified_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gi_core/gi_core.dart';
 import 'package:image/image.dart' as img;
@@ -189,5 +192,93 @@ void main() {
     await waitUntil(t, () => find.text('Fotos en mi PC').evaluate().isNotEmpty);
     expect(find.text('Fotos en mi PC'), findsOneWidget);
     await shutdown(t);
+  });
+
+  testWidgets('Celular + Laptop + Google Fotos: todo junto, por mes, con su origen', (t) async {
+    await boot(t, () => const SizedBox());
+    await t.runAsync(() async {
+      final f = File('${dir.path}/2021/05/laptop.jpg');
+      await f.create(recursive: true);
+      await f.writeAsBytes(img.encodeJpg(img.Image(width: 20, height: 20)));
+      await f.setLastModified(DateTime(2021, 5, 20));
+      pc.library = LibraryIndex(dir.path, maxAge: Duration.zero);
+      final cache = await Directory.systemTemp.createTemp('gi_uc');
+      PcPhotoCache.instance.baseDirProvider = () async => cache;
+      GooglePhoneLibrary.instance
+        ..reset()
+        ..baseDirProvider = () async => Directory('${cache.path}/gfotos');
+    });
+    await t.pumpWidget(MaterialApp(
+      home: GiUnifiedPage(
+        sources: const {GiSource.phone, GiSource.pc, GiSource.google},
+        controller: SyncController.instance,
+        phoneItems: () => [
+          GiPhoneItem(path: null, name: 'cel.jpg', date: DateTime(2021, 5, 15), isVideo: false),
+          GiPhoneItem(path: null, name: 'viejo.mp4', date: DateTime(2018, 2, 1), isVideo: true),
+        ],
+      ),
+    ));
+    await waitUntil(t, () => find.byKey(const Key('uniTile_gp:g1')).evaluate().isNotEmpty && find.byKey(const Key('uniTile_ph:cel.jpg')).evaluate().isNotEmpty && find.textContaining('Laptop · 1').evaluate().isNotEmpty);
+    expect(find.text('Todas mis fotos'), findsOneWidget);
+    expect(find.text('Mayo 2021'), findsOneWidget); // celular, laptop y Google juntos
+    expect(find.textContaining('Celular · 2'), findsOneWidget);
+    expect(find.textContaining('Google Fotos · 3'), findsOneWidget);
+    // Filtrar solo Google Fotos
+    await t.ensureVisible(find.byKey(const Key('uni_google')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('uni_google')));
+    await t.pump();
+    expect(find.byKey(const Key('uniTile_ph:cel.jpg')), findsNothing);
+    expect(find.byKey(const Key('uniTile_gp:g1')), findsOneWidget);
+    await t.ensureVisible(find.byKey(const Key('uniAll')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('uniAll')));
+    await t.pump();
+    expect(find.byKey(const Key('uniTile_ph:cel.jpg')), findsOneWidget);
+    await shutdown(t);
+  });
+
+  testWidgets('sin laptop: el celular se ve igual y Google ofrece entrar con la cuenta del celular', (t) async {
+    HttpOverrides.global = null;
+    SharedPreferences.setMockInitialValues({});
+    final g = await t.runAsync(() async {
+      await SyncController.instance.forget();
+      final d = await Directory.systemTemp.createTemp('gi_gl');
+      GooglePhoneLibrary.instance
+        ..reset()
+        ..baseDirProvider = () async => d;
+      return d;
+    });
+    await t.pumpWidget(MaterialApp(
+      home: GiUnifiedPage(
+        sources: const {GiSource.phone, GiSource.google},
+        controller: SyncController.instance,
+        phoneItems: () => [GiPhoneItem(path: null, name: 'a.jpg', date: DateTime(2022, 3, 3), isVideo: false)],
+      ),
+    ));
+    await waitUntil(t, () => find.byKey(const Key('uniGoogleSignIn')).evaluate().isNotEmpty);
+    expect(find.byKey(const Key('uniTile_ph:a.jpg')), findsOneWidget);
+    expect(find.text('Marzo 2022'), findsOneWidget);
+    expect(find.byKey(const Key('btnUniGoogleSignIn')), findsOneWidget);
+    expect(find.byKey(const Key('uniCloudError')), findsNothing, reason: 'ya no exige la laptop');
+    // Con fotos ya traídas desde el celular, se ven junto a las del celular
+    await t.pumpWidget(const SizedBox());
+    await t.runAsync(() async {
+      final f = File('${g!.path}/index.json');
+      await f.writeAsString('[{"id":"m9","name":"nube.jpg","created":${DateTime(2022, 3, 9).millisecondsSinceEpoch},"video":false}]');
+      GooglePhoneLibrary.instance.reset();
+      GooglePhoneLibrary.instance.baseDirProvider = () async => g;
+    });
+    await t.pumpWidget(MaterialApp(
+      home: GiUnifiedPage(
+        sources: const {GiSource.phone, GiSource.google},
+        controller: SyncController.instance,
+        phoneItems: () => [GiPhoneItem(path: null, name: 'a.jpg', date: DateTime(2022, 3, 3), isVideo: false)],
+      ),
+    ));
+    await waitUntil(t, () => find.byKey(const Key('uniTile_gm:m9')).evaluate().isNotEmpty);
+    expect(find.byKey(const Key('uniGoogleSignIn')), findsNothing);
+    expect(find.text('Marzo 2022'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
   });
 }

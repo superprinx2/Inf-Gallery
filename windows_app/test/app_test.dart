@@ -74,8 +74,10 @@ class FakeGoogle implements GoogleConnector {
     return CloudPage(vis.take(50).map((id) => CloudItem(id: id, deleteKey: 'k$id')).toList(), null);
   }
 
+  String? lastAccountHint;
   @override
-  Future<void> openBrowser({bool minimized = false}) async {
+  Future<void> openBrowser({bool minimized = false, String? accountHint}) async {
+    lastAccountHint = accountHint;
     lastOpenMinimized = minimized;
     opened++;
     if (state == GoogleConnState.disconnected) state = GoogleConnState.browserOpen;
@@ -129,6 +131,8 @@ void main() {
   Future<void> boot(WidgetTester tester, {Size size = const Size(1400, 1000)}) async {
     // flutter_test bloquea HTTP por defecto (responde 400); aquí usamos la red local real.
     HttpOverrides.global = null;
+    fakeAutoStart = false;
+    AppController.chromeAccountsOverride = () => const [];
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -238,7 +242,7 @@ void main() {
     // Carpeta válida
     nextPick = p.join(tmp.path, 'Fotos');
     await tester.tap(find.byKey(const Key('btnChooseFolder')));
-    await settle(tester, 500);
+    await waitUntil(tester, () => find.text(nextPick!).evaluate().isNotEmpty, maxCycles: 300);
     expect(find.text(nextPick!), findsOneWidget);
     expect(find.text('Cambiar carpeta'), findsOneWidget);
     await tester.tap(find.byKey(const Key('btnOpenFolder')));
@@ -260,6 +264,27 @@ void main() {
     await settle(tester, 600);
     debugPrint('STATE=${controller.googleState} acct=${controller.googleAccount} err=${controller.googleError} opened=${google.opened}');
     expect(find.text('Conectado como usuario@gmail.com'), findsOneWidget);
+    await shutdown(tester);
+  });
+
+  testWidgets('Usa la cuenta de Google de tu Chrome para entrar', (tester) async {
+    await boot(tester);
+    AppController.chromeAccountsOverride = () => const ['yo.mismo@gmail.com', 'otra@gmail.com'];
+    // Abrir de nuevo para que lea la cuenta (se lee una vez por arranque).
+    await shutdown(tester);
+    await tester.runAsync(() async {
+      tmp = await Directory.systemTemp.createTemp('gi_ui');
+      google = FakeGoogle();
+      controller = AppController(settings: MemorySettings(), google: google, enableDiscovery: false, preferredPort: 0, autoStartReader: () async => false, autoStartWriter: (v) async => true);
+      await controller.init();
+    });
+    await tester.pumpWidget(GaleriaInfiniteApp(controller: controller, pickFolder: () async => null, openFolder: (_) async {}));
+    await settle(tester);
+    expect(find.text('Se usará la cuenta de tu Chrome: yo.mismo@gmail.com'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('btnConnectGoogle')));
+    await settle(tester);
+    expect(google.lastAccountHint, 'yo.mismo@gmail.com');
+    AppController.chromeAccountsOverride = () => const [];
     await shutdown(tester);
   });
 
@@ -683,6 +708,76 @@ void main() {
     await tester.tap(find.byKey(const Key('btnCleanupScan')));
     await settle(tester);
     expect(find.textContaining('inicia sesión con Google'), findsWidgets);
+    await shutdown(tester);
+  });
+
+  testWidgets('Cerrar el programa a mitad: al volver a abrirlo retoma solo, sin repetir fotos', (tester) async {
+    await boot(tester);
+    google.add(40);
+    google.downloadDelay = const Duration(milliseconds: 30);
+    google.state = GoogleConnState.loggedIn;
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'R'));
+      await controller.connectGoogle();
+      await controller.setConcurrency(5);
+    });
+    expect(settings.data['concurrency'], '5');
+    await tester.tap(find.byKey(const Key('btnStart')));
+    await waitUntil(tester, () => google.trashed.length >= 8, maxCycles: 600);
+    expect(controller.willResume, isTrue);
+    // Se activó "Iniciar con Windows" para poder seguir tras reiniciar la laptop.
+    expect(fakeAutoStart, isTrue);
+    // "Se apaga la laptop": el programa se cierra sin que el usuario pause.
+    await tester.pumpWidget(const SizedBox());
+    var closed = false;
+    controller.dispose().whenComplete(() => closed = true);
+    for (var i = 0; i < 300 && !closed; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final doneBefore = google.trashed.length;
+    expect(doneBefore, lessThan(40));
+    final downloadsBefore = google.files.length; // referencia
+    expect(downloadsBefore, 40);
+
+    // Se vuelve a abrir (mismos ajustes guardados).
+    await tester.runAsync(() async {
+      controller = AppController(
+        settings: settings,
+        google: google,
+        enableDiscovery: false,
+        preferredPort: 0,
+        autoStartReader: () async => fakeAutoStart,
+        autoStartWriter: (v) async {
+          fakeAutoStart = v;
+          return true;
+        },
+      );
+      await controller.init();
+    });
+    await tester.pumpWidget(GaleriaInfiniteApp(controller: controller, pickFolder: () async => null, openFolder: (_) async {}));
+    await waitUntil(tester, () => controller.progress.state == EngineState.finished && google.trashed.length == 40, maxCycles: 1500);
+    expect(google.trashed.length, 40);
+    final saved = Directory(p.join(tmp.path, 'R', '2022', '08-Agosto')).listSync();
+    expect(saved.length, 40, reason: 'cada foto una sola vez');
+    expect(controller.willResume, isFalse, reason: 'terminó: ya no hay nada que retomar');
+    await shutdown(tester);
+  });
+
+  testWidgets('Pausar a propósito: al reabrir NO retoma sola', (tester) async {
+    await boot(tester);
+    google.add(30);
+    google.downloadDelay = const Duration(milliseconds: 40);
+    google.state = GoogleConnState.loggedIn;
+    await tester.runAsync(() async {
+      await controller.chooseDestination(p.join(tmp.path, 'P'));
+      await controller.connectGoogle();
+    });
+    await tester.tap(find.byKey(const Key('btnStart')));
+    await waitUntil(tester, () => google.trashed.isNotEmpty, maxCycles: 600);
+    await tester.runAsync(() => controller.pauseMigration());
+    await waitUntil(tester, () => controller.progress.state == EngineState.paused, maxCycles: 600);
+    expect(controller.willResume, isFalse);
     await shutdown(tester);
   });
 }

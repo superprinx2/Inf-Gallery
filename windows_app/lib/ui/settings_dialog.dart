@@ -133,6 +133,19 @@ class SettingsDialog extends StatelessWidget {
                           ]),
                         ),
                         const SizedBox(height: 18),
+                        const _Section('Descargas simultáneas'),
+                        const Text('Cuántas fotos se bajan a la vez. Con buen internet, 20 es lo más rápido.', style: TextStyle(color: GiColors.textDim, fontSize: 12)),
+                        const SizedBox(height: 8),
+                        SegmentedButton<int>(
+                          key: const Key('segConcurrency'),
+                          segments: [
+                            for (final n in AppController.concurrencyChoices)
+                              ButtonSegment(value: n, label: Text(n == 1 ? '1 (lento)' : '$n'), icon: n == 20 ? const Icon(Icons.bolt_rounded) : null),
+                          ],
+                          selected: {c.concurrency},
+                          onSelectionChanged: (v) => c.setConcurrency(v.first),
+                        ),
+                        const SizedBox(height: 18),
                         const _Section('Programa'),
                         SwitchListTile(
                           key: const Key('switchAutoStart'),

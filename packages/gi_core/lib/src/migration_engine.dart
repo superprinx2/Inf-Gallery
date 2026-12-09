@@ -16,6 +16,12 @@ class CloudItem {
   final DateTime? taken;
   final String? thumbUrl;
   final bool isOwned;
+  /// Descripción escrita en Google Fotos.
+  final String? description;
+  /// Cuándo se subió a Google Fotos.
+  final DateTime? uploaded;
+  /// Zona horaria de la toma, en minutos respecto a UTC.
+  final int? tzOffsetMinutes;
 
   const CloudItem({
     required this.id,
@@ -25,9 +31,12 @@ class CloudItem {
     this.taken,
     this.thumbUrl,
     this.isOwned = true,
+    this.description,
+    this.uploaded,
+    this.tzOffsetMinutes,
   });
 
-  CloudItem copyWith({String? fileName, int? size, DateTime? taken, String? deleteKey}) => CloudItem(
+  CloudItem copyWith({String? fileName, int? size, DateTime? taken, String? deleteKey, String? description, DateTime? uploaded, int? tzOffsetMinutes}) => CloudItem(
         id: id,
         deleteKey: deleteKey ?? this.deleteKey,
         fileName: fileName ?? this.fileName,
@@ -35,6 +44,9 @@ class CloudItem {
         taken: taken ?? this.taken,
         thumbUrl: thumbUrl,
         isOwned: isOwned,
+        description: description ?? this.description,
+        uploaded: uploaded ?? this.uploaded,
+        tzOffsetMinutes: tzOffsetMinutes ?? this.tzOffsetMinutes,
       );
 }
 
@@ -114,6 +126,8 @@ class EngineProgress {
   final double bytesPerSecond;
   final String? message;
   final List<String> log;
+  /// Descargas en curso al mismo tiempo.
+  final int active;
 
   const EngineProgress({
     this.state = EngineState.idle,
@@ -129,6 +143,7 @@ class EngineProgress {
     this.bytesPerSecond = 0,
     this.message,
     this.log = const [],
+    this.active = 0,
   });
 
   Map<String, Object?> toJson() => {
@@ -143,6 +158,7 @@ class EngineProgress {
         'currentTotal': currentTotal,
         'bytesPerSecond': bytesPerSecond,
         'message': message,
+        'active': active,
       };
 
   static EngineProgress fromJson(Map<String, Object?> j) => EngineProgress(
@@ -157,6 +173,7 @@ class EngineProgress {
         currentTotal: (j['currentTotal'] as num?)?.toInt(),
         bytesPerSecond: (j['bytesPerSecond'] as num?)?.toDouble() ?? 0,
         message: j['message'] as String?,
+        active: (j['active'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -176,6 +193,16 @@ class MigrationEngine {
   final int minFreeBytes;
   final String idPrefix;
 
+  /// Cuántas fotos se descargan al mismo tiempo (1–20).
+  int concurrency;
+
+  /// Busca en la laptop una copia que ya exista (mismo nombre y tamaño) para no
+  /// volver a descargarla, p. ej. tras reinstalar o si llegó por otro camino.
+  final Future<File?> Function(CloudItem item)? findExisting;
+
+  /// Se llama con cada foto guardada (para registrar sus metadatos).
+  final Future<void> Function(CloudItem item, File file)? onSaved;
+
   final _controller = StreamController<EngineProgress>.broadcast();
   EngineProgress _p = const EngineProgress();
   final List<String> _log = [];
@@ -193,6 +220,9 @@ class MigrationEngine {
     this.freeBytes,
     this.minFreeBytes = 512 * 1024 * 1024,
     this.idPrefix = 'gp:',
+    this.concurrency = 1,
+    this.findExisting,
+    this.onSaved,
   }) {
     _p = EngineProgress(
       migrated: ledger.migratedCount,
@@ -220,6 +250,7 @@ class MigrationEngine {
       bytesPerSecond: next.bytesPerSecond,
       message: next.message,
       log: List.unmodifiable(_log),
+      active: _active,
     );
     if (!_controller.isClosed) _controller.add(_p);
   }
@@ -299,6 +330,73 @@ class MigrationEngine {
         DeleteMode.trash => 'enviar a papelera',
       };
 
+  int _active = 0;
+  int _consecutiveErrors = 0;
+  int get _workers => concurrency.clamp(1, 20);
+  int get _errorLimit => maxConsecutiveErrors > _workers * 2 ? maxConsecutiveErrors : _workers * 2;
+
+  /// Procesa [items] con varias descargas a la vez. Un error grave (sesión,
+  /// demasiados errores seguidos, sin espacio) detiene a todos los trabajadores.
+  Future<void> _pool(List<CloudItem> items, Future<void> Function(CloudItem item) work) async {
+    var next = 0;
+    Object? fatal;
+    StackTrace? fatalStack;
+    Future<void> worker() async {
+      while (!_pauseRequested && fatal == null && next < items.length) {
+        final item = items[next++];
+        try {
+          await work(item);
+        } catch (e, st) {
+          fatal ??= e;
+          fatalStack ??= st;
+        }
+      }
+    }
+
+    final n = items.length < _workers ? items.length : _workers;
+    await Future.wait([for (var i = 0; i < n; i++) worker()]);
+    if (fatal != null) Error.throwWithStackTrace(fatal!, fatalStack!);
+  }
+
+  /// Procesa una foto y lleva la cuenta de errores seguidos.
+  Future<bool> _processCounted(CloudItem item) async {
+    final ok = await _processOne(item);
+    if (ok) {
+      _consecutiveErrors = 0;
+    } else if (++_consecutiveErrors >= _errorLimit) {
+      throw StateError('Demasiados errores seguidos ($_consecutiveErrors). Revisa tu internet o la sesión de Google.');
+    }
+    return ok;
+  }
+
+  // Elegir el nombre final y mover el archivo de a uno (dos descargas con el
+  // mismo nombre no deben pisarse).
+  Future<void> _targetLock = Future.value();
+  Future<T> _locked<T>(Future<T> Function() f) {
+    final run = _targetLock.then((_) => f());
+    _targetLock = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  // Velocidad total de todas las descargas juntas.
+  int _rxTotal = 0;
+  int _rxWindowBytes = 0;
+  final Stopwatch _rxWatch = Stopwatch();
+  int _rxWindowStart = 0;
+  double _speed = 0;
+  double _addReceived(int delta) {
+    if (!_rxWatch.isRunning) _rxWatch.start();
+    _rxTotal += delta;
+    final ms = _rxWatch.elapsedMilliseconds;
+    final span = ms - _rxWindowStart;
+    if (span >= 1000) {
+      _speed = (_rxTotal - _rxWindowBytes) * 1000 / span;
+      _rxWindowBytes = _rxTotal;
+      _rxWindowStart = ms;
+    }
+    return _speed;
+  }
+
   Future<void> _run({bool recentOnly = false}) async {
     if (recentOnly) return _runRecent();
     _addLog('Iniciando migración ($_modeLabel)');
@@ -307,6 +405,7 @@ class MigrationEngine {
       await _tmpDir.create(recursive: true);
       await _finishPendingDeletes();
       var consecutiveErrors = 0;
+      _consecutiveErrors = 0;
       var passesWithoutWork = 0;
       // Varias pasadas: como borramos mientras avanzamos, la lista cambia.
       while (!_pauseRequested) {
@@ -345,19 +444,8 @@ class MigrationEngine {
           _emit((_) => _with(found: _p.found < seen ? seen : _p.found));
           if (pending.isEmpty) continue;
           final resolved = await source.resolve(pending);
-          for (final item in resolved) {
-            if (_pauseRequested) break;
-            final ok = await _processOne(item);
-            didWork = true;
-            if (ok) {
-              consecutiveErrors = 0;
-            } else {
-              consecutiveErrors++;
-              if (consecutiveErrors >= maxConsecutiveErrors) {
-                throw StateError('Demasiados errores seguidos ($consecutiveErrors). Revisa tu internet o la sesión de Google.');
-              }
-            }
-          }
+          if (resolved.isNotEmpty) didWork = true;
+          await _pool(resolved, _processCounted);
         } while (cursor != null && cursor.isNotEmpty);
 
         if (_pauseRequested) break;
@@ -437,15 +525,14 @@ class MigrationEngine {
     try {
       await _tmpDir.create(recursive: true);
       var done = 0;
-      for (final item in await source.resolve(pending)) {
-        if (_pauseRequested) break;
+      await _pool(await source.resolve(pending), (item) async {
         final rec = ledger[_ledgerId(item)];
         if (rec != null && rec.status == ItemStatus.saved) {
           if (await _retryDelete(rec)) done++;
-          continue;
+          return;
         }
         if (await _processOne(item)) done++;
-      }
+      });
       _emit((_) => _with(
           state: _pauseRequested ? EngineState.paused : EngineState.finished,
           message: _pauseRequested ? 'En pausa.' : '¡Listo! $done foto(s) seleccionada(s) ya están en la laptop.',
@@ -510,10 +597,9 @@ class MigrationEngine {
       }
       if (pending.isEmpty) break;
       _emit((_) => _with(found: _p.found + pending.length));
-      for (final item in await source.resolve(pending)) {
-        if (_pauseRequested) break;
+      await _pool(await source.resolve(pending), (item) async {
         if (await _processOne(item)) processed++;
-      }
+      });
       if (cursor == null || cursor.isEmpty) break;
     }
     return processed;
@@ -537,8 +623,26 @@ class MigrationEngine {
     final prev = ledger[id];
     final name = DestinationLayout.sanitizeFileName(item.fileName ?? '${item.id}.jpg');
     final tmp = File(p.join(_tmpDir.path, '${DestinationLayout.sanitizeFileName(item.id)}.part'));
-    _emit((_) => _with(currentName: name, currentThumb: item.thumbUrl, currentReceived: 0, currentTotal: item.size, message: 'Descargando $name'));
+    _active++;
+    _emit((_) => _with(currentName: name, currentThumb: item.thumbUrl, currentReceived: 0, currentTotal: item.size, message: _active > 1 ? 'Descargando $_active fotos a la vez' : 'Descargando $name'));
     try {
+      // ¿Ya está en la laptop (misma foto, mismo tamaño)? Entonces no se descarga de nuevo.
+      final existing = await _existingCopy(item);
+      if (existing != null) {
+        final (file, v) = existing;
+        final fname = p.basename(file.path);
+        await ledger.record(LedgerRecord(id: id, status: ItemStatus.saved, time: DateTime.now(), name: fname, path: file.path, sha256: v.sha256, size: v.size, key: item.deleteKey, attempts: prev?.attempts ?? 0));
+        _addLog('✓ Ya estaba en la laptop: ${p.relative(file.path, from: layout.root)}');
+        if (onSaved != null) {
+          try {
+            await onSaved!(item, file);
+          } catch (_) {}
+        }
+        await _deleteRemote(item);
+        await ledger.record(LedgerRecord(id: id, status: _doneStatus, time: DateTime.now(), name: fname, path: file.path, sha256: v.sha256, size: v.size, key: item.deleteKey));
+        _emit((_) => _with(migrated: _p.migrated + 1, alreadyDone: _p.alreadyDone + 1));
+        return true;
+      }
       if (freeBytes != null) {
         final free = await freeBytes!();
         final needed = (item.size ?? 50 * 1024 * 1024) + minFreeBytes;
@@ -550,11 +654,14 @@ class MigrationEngine {
       if (await tmp.exists()) await tmp.delete();
       final sw = Stopwatch()..start();
       var lastTick = 0;
+      var lastReceived = 0;
       await source.download(item, tmp, cancel: _cancel, onProgress: (received, total) {
+        final total2 = _addReceived(received - lastReceived);
+        lastReceived = received;
         final ms = sw.elapsedMilliseconds;
         if (ms - lastTick < 200 && (total == null || received < total)) return;
         lastTick = ms;
-        final speed = ms > 0 ? received * 1000 / ms : 0.0;
+        final speed = total2 > 0 ? total2 : (ms > 0 ? received * 1000 / ms : 0.0);
         _emit((_) => _with(currentReceived: received, currentTotal: total ?? item.size, bytesPerSecond: speed));
       });
       if (_cancel?.isCancelled ?? false) throw const CancelledException();
@@ -564,8 +671,11 @@ class MigrationEngine {
       if (!v1.ok) throw StateError('Verificación fallida: ${v1.error}');
 
       // 2) Mover a su carpeta final y volver a verificar (misma huella).
-      final target = await layout.uniqueTarget(name, item.taken);
-      await _moveFile(tmp, target);
+      final target = await _locked(() async {
+        final t = await layout.uniqueTarget(name, item.taken);
+        await _moveFile(tmp, t);
+        return t;
+      });
       if (item.taken != null) {
         try {
           await target.setLastModified(item.taken!);
@@ -576,6 +686,11 @@ class MigrationEngine {
 
       await ledger.record(LedgerRecord(id: id, status: ItemStatus.saved, time: DateTime.now(), name: name, path: target.path, sha256: v2.sha256, size: v2.size, key: item.deleteKey, attempts: prev?.attempts ?? 0));
       _addLog('✓ Guardado y verificado: ${p.relative(target.path, from: layout.root)}');
+      if (onSaved != null) {
+        try {
+          await onSaved!(item, target);
+        } catch (_) {}
+      }
 
       // 3) Ahora sí: borrar el original de la nube.
       if (deleteMode != DeleteMode.keep) _emit((_) => _with(message: 'Borrando de la nube $name'));
@@ -608,6 +723,22 @@ class MigrationEngine {
       _addLog('✗ $name: $e');
       _emit((_) => _with(failed: _p.failed + 1));
       return false;
+    } finally {
+      _active--;
+    }
+  }
+
+  /// Copia ya existente en la laptop, verificada contra el tamaño exacto de la nube.
+  Future<(File, VerificationResult)?> _existingCopy(CloudItem item) async {
+    final finder = findExisting;
+    if (finder == null || item.size == null || item.fileName == null) return null;
+    try {
+      final f = await finder(item);
+      if (f == null) return null;
+      final v = await MediaVerifier.verifyFile(f, expectedSize: item.size);
+      return v.ok ? (f, v) : null;
+    } catch (_) {
+      return null;
     }
   }
 

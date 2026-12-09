@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:aves/sync/google_phone_library.dart';
 import 'package:aves/sync/google_picker.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:aves/sync/sync_page.dart' show GiColors, GiSyncPage, formatBytes;
@@ -10,6 +11,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 const String kGoogleSetupGuideUrl = 'https://github.com/superprinx2/Inf-Gallery/blob/main/docs/CONFIGURAR_GOOGLE.md';
+
+/// A dónde van las fotos elegidas: verlas en la app (celular) o pasar los originales a la laptop.
+enum GiPickerDest { phone, laptop }
 
 enum _Step { intro, signingIn, readyToPick, waiting, transferring, done, error }
 
@@ -23,7 +27,10 @@ class GiGooglePickerPage extends StatefulWidget {
   final Future<void> Function(Uri uri)? openUrlOverride;
   final Future<Directory> Function()? tempDirOverride;
 
-  const GiGooglePickerPage({super.key, this.controller, this.authorizeOverride, this.apiFactory, this.openUrlOverride, this.tempDirOverride});
+  /// Si se indica, empieza directo a iniciar sesión con ese destino.
+  final GiPickerDest? autoStart;
+
+  const GiGooglePickerPage({super.key, this.controller, this.authorizeOverride, this.apiFactory, this.openUrlOverride, this.tempDirOverride, this.autoStart});
 
   @override
   State<GiGooglePickerPage> createState() => _GiGooglePickerPageState();
@@ -42,11 +49,14 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
   String? _current;
   double _currentRatio = 0;
   bool _cancel = false;
+  GiPickerDest _dest = GiPickerDest.phone;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final auto = widget.autoStart;
+    if (auto != null) WidgetsBinding.instance.addPostFrameCallback((_) => _signIn(dest: auto));
   }
 
   @override
@@ -74,9 +84,10 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
     });
   }
 
-  Future<void> _signIn() async {
-    if (c.pairing == null) {
-      _fail('Primero vincula tu laptop: las fotos que elijas se guardarán allí.');
+  Future<void> _signIn({GiPickerDest? dest}) async {
+    _dest = dest ?? _dest;
+    if (_dest == GiPickerDest.laptop && c.pairing == null) {
+      _fail('Primero vincula tu laptop: los originales que elijas se guardarán allí.');
       return;
     }
     setState(() {
@@ -130,7 +141,36 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
     }
   }
 
+  Future<void> _saveToPhone() async {
+    setState(() {
+      _step = _Step.transferring;
+      _sent = 0;
+      _failed = 0;
+      _bytes = 0;
+      _cancel = false;
+    });
+    var done = 0;
+    final added = await GooglePhoneLibrary.instance.addPicked(_api!, _items, cancelled: () => _cancel || !mounted, onProgress: (d, total, name) {
+      done = d;
+      if (mounted) {
+        setState(() {
+          _current = name;
+          _currentRatio = 0;
+          _sent = d;
+        });
+      }
+    });
+    _sent = added;
+    _failed = 0;
+    if (done < _items.length && !_cancel) _failed = _items.length - done;
+    final s = _session;
+    if (s != null) unawaited(_api?.deleteSession(s.id));
+    _session = null;
+    if (mounted) setState(() => _step = _Step.done);
+  }
+
   Future<void> _transfer() async {
+    if (_dest == GiPickerDest.phone) return _saveToPhone();
     final client = c.client;
     if (client == null) {
       _fail('Vincula tu laptop para guardar las fotos.');
@@ -198,35 +238,39 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
         final paired = c.pairing != null;
         return Column(key: const Key('pickIntro'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _big(Icons.account_circle_rounded, GiColors.violet),
-          const Text('Elige fotos con tu cuenta de Google', textAlign: TextAlign.center, style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
+          const Text('Tu Google Fotos en la app', textAlign: TextAlign.center, style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
           const SizedBox(height: 12),
           const Text(
-            '1. Eliges tu cuenta de Gmail del celular.\n'
-            '2. Se abre el selector de Google Fotos: marca las fotos y videos que quieras.\n'
-            '3. Inf Gallery descarga los originales y los guarda en tu laptop, verificados. '
-            'Después el asistente de la laptop puede liberar ese espacio en Google Fotos.',
+            '1. Eliges tu cuenta de Gmail de este celular (sin escribir contraseña).\n'
+            '2. Se abre Google Fotos: marca las fotos y videos que quieras ver (puedes marcar días o meses enteros).\n'
+            '3. Aparecen en tu galería, junto a las del celular. No necesitas la laptop.',
             style: TextStyle(height: 1.5),
           ),
           const SizedBox(height: 18),
-          if (!paired) ...[
-            const Text('Primero vincula tu laptop: ahí se guardarán las fotos.', textAlign: TextAlign.center),
-            const SizedBox(height: 10),
-            FilledButton.icon(
+          FilledButton.icon(
+            key: const Key('btnPickSignIn'),
+            onPressed: () => _signIn(dest: GiPickerDest.phone),
+            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: GiColors.violet),
+            icon: const Icon(Icons.login_rounded),
+            label: const Text('Entrar con mi cuenta de Google'),
+          ),
+          const SizedBox(height: 10),
+          if (paired)
+            OutlinedButton.icon(
+              key: const Key('btnPickToLaptop'),
+              onPressed: () => _signIn(dest: GiPickerDest.laptop),
+              icon: const Icon(Icons.laptop_windows_rounded),
+              label: const Text('Pasar los originales a mi laptop'),
+            )
+          else
+            TextButton.icon(
               key: const Key('btnPickPair'),
               onPressed: () async {
                 await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GiSyncPage(controller: c)));
                 if (mounted) setState(() {});
               },
               icon: const Icon(Icons.qr_code_scanner_rounded),
-              label: const Text('Vincular con mi laptop'),
-            ),
-          ] else
-            FilledButton.icon(
-              key: const Key('btnPickSignIn'),
-              onPressed: _signIn,
-              style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: GiColors.violet),
-              icon: const Icon(Icons.login_rounded),
-              label: const Text('Elegir mi cuenta de Google'),
+              label: const Text('Opcional: vincular laptop para guardar los originales'),
             ),
         ]);
       case _Step.signingIn:
@@ -241,8 +285,11 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
           _big(Icons.check_circle_rounded, GiColors.green),
           const Text('¡Cuenta conectada!', textAlign: TextAlign.center, style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
           const SizedBox(height: 10),
-          const Text('Ahora se abrirá Google Fotos para que marques las fotos y videos que quieres pasar a tu laptop. '
-              'Cuando termines, pulsa "Listo" en Google Fotos y vuelve aquí.', textAlign: TextAlign.center),
+          Text(_dest == GiPickerDest.phone
+              ? 'Ahora se abrirá Google Fotos para que marques las fotos y videos que quieres ver en la app. '
+                  'Cuando termines, pulsa "Listo" en Google Fotos y vuelve aquí.'
+              : 'Ahora se abrirá Google Fotos para que marques las fotos y videos que quieres pasar a tu laptop. '
+                  'Cuando termines, pulsa "Listo" en Google Fotos y vuelve aquí.', textAlign: TextAlign.center),
           const SizedBox(height: 18),
           FilledButton.icon(
             key: const Key('btnOpenPicker'),
@@ -266,7 +313,7 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
         final total = _items.length;
         return Column(key: const Key('pickTransferring'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _big(Icons.cloud_download_rounded, GiColors.cyan),
-          Text('Pasando ${_sent + _failed + 1 > total ? total : _sent + _failed + 1} de $total a tu laptop…', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+          Text(_dest == GiPickerDest.phone ? 'Trayendo $_sent de $total a tu galería…' : 'Pasando ${_sent + _failed + 1 > total ? total : _sent + _failed + 1} de $total a tu laptop…', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
           const SizedBox(height: 12),
           LinearProgressIndicator(value: total == 0 ? null : (_sent + _failed + _currentRatio) / total),
           const SizedBox(height: 8),
@@ -279,12 +326,15 @@ class _GiGooglePickerPageState extends State<GiGooglePickerPage> with WidgetsBin
           _big(_failed == 0 ? Icons.task_alt_rounded : Icons.warning_rounded, _failed == 0 ? GiColors.green : GiColors.amber),
           Text(_failed == 0 ? '¡Listo!' : 'Terminado con algunos errores', textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
           const SizedBox(height: 8),
-          Text('$_sent foto(s) guardadas y verificadas en tu laptop (${formatBytes(_bytes)}).${_failed > 0 ? '\n$_failed no se pudieron pasar.' : ''}',
+          Text(
+              _dest == GiPickerDest.phone
+                  ? '$_sent foto(s) nuevas ya se ven en tu galería (pestaña Google Fotos).${_failed > 0 ? '\n$_failed no se pudieron traer.' : ''}'
+                  : '$_sent foto(s) guardadas y verificadas en tu laptop (${formatBytes(_bytes)}).${_failed > 0 ? '\n$_failed no se pudieron pasar.' : ''}',
               key: const Key('pickSummary'), textAlign: TextAlign.center),
           if (_failed > 0 && _error != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_error!, style: const TextStyle(color: GiColors.red, fontSize: 12), textAlign: TextAlign.center)),
           const SizedBox(height: 18),
           FilledButton(key: const Key('btnPickMore'), onPressed: _signIn, child: const Text('Elegir más fotos')),
-          TextButton(key: const Key('btnPickClose'), onPressed: () => Navigator.of(context).maybePop(), child: const Text('Cerrar')),
+          TextButton(key: const Key('btnPickClose'), onPressed: () => Navigator.of(context).maybePop(_dest == GiPickerDest.phone && _sent > 0), child: Text(_dest == GiPickerDest.phone ? 'Ver mis fotos' : 'Cerrar')),
         ]);
       case _Step.error:
         return Column(key: const Key('pickError'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [

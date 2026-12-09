@@ -8,7 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../services/app_controller.dart';
 import '../services/system_info.dart';
-import 'cloud_page.dart';
+import 'home_page.dart' show HomeTabs, goBackFrom;
 import 'theme.dart';
 
 /// Abre un archivo con el programa predeterminado de Windows.
@@ -19,6 +19,8 @@ FileLauncher? debugGalleryLauncher;
 
 /// Abre el visor de fotos.
 void openGallery(BuildContext context, AppController controller) {
+  final tabs = HomeTabs.maybeOf(context);
+  if (tabs != null) return tabs.go(HomeTabs.gallery);
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => GalleryPage(controller: controller, launcher: debugGalleryLauncher ?? defaultFileLauncher)));
 }
 
@@ -39,7 +41,9 @@ String monthLabel(DateTime d) => '${_months[d.month - 1]} ${d.year}';
 class GalleryPage extends StatefulWidget {
   final AppController controller;
   final FileLauncher launcher;
-  const GalleryPage({super.key, required this.controller, this.launcher = defaultFileLauncher});
+  /// Dentro de la pestaña "Galería" de la ventana principal.
+  final bool embedded;
+  const GalleryPage({super.key, required this.controller, this.launcher = defaultFileLauncher, this.embedded = false});
 
   @override
   State<GalleryPage> createState() => _GalleryPageState();
@@ -51,6 +55,17 @@ class _GalleryPageState extends State<GalleryPage> {
   String _query = '';
   String? _album; // carpeta seleccionada
   int _tab = 0; // 0 fotos, 1 álbumes
+  MediaKind? _kind; // null = todo
+  String? _camera;
+  bool _onlyPlaces = false;
+
+  List<String> get _cameras {
+    final count = <String, int>{};
+    for (final e in _all) {
+      if (e.camera != null) count[e.camera!] = (count[e.camera!] ?? 0) + 1;
+    }
+    return count.keys.toList()..sort((a, b) => count[b]!.compareTo(count[a]!));
+  }
 
   @override
   void initState() {
@@ -82,9 +97,18 @@ class _GalleryPageState extends State<GalleryPage> {
   List<LibraryItem> get _visible {
     var list = _all;
     if (_album != null) list = list.where((e) => _folderOf(e) == _album).toList();
+    if (_kind != null) list = list.where((e) => e.kind == _kind).toList();
+    if (_camera != null) list = list.where((e) => e.camera == _camera).toList();
+    if (_onlyPlaces) list = list.where((e) => e.hasLocation).toList();
     if (_query.trim().isNotEmpty) {
       final q = _query.trim().toLowerCase();
-      list = list.where((e) => e.name.toLowerCase().contains(q) || _folderOf(e).toLowerCase().contains(q)).toList();
+      list = list
+          .where((e) =>
+              e.name.toLowerCase().contains(q) ||
+              _folderOf(e).toLowerCase().contains(q) ||
+              (e.camera?.toLowerCase().contains(q) ?? false) ||
+              (e.description?.toLowerCase().contains(q) ?? false))
+          .toList();
     }
     return list;
   }
@@ -116,7 +140,7 @@ class _GalleryPageState extends State<GalleryPage> {
                     if (_album != null) {
                       setState(() => _album = null);
                     } else {
-                      Navigator.of(context).pop();
+                      goBackFrom(context);
                     }
                   },
                   icon: const Icon(Icons.arrow_back_rounded),
@@ -142,7 +166,7 @@ class _GalleryPageState extends State<GalleryPage> {
                       decoration: InputDecoration(
                         isDense: true,
                         prefixIcon: const Icon(Icons.search_rounded),
-                        hintText: 'Buscar por nombre o carpeta',
+                        hintText: 'Buscar por nombre, carpeta o cámara',
                         filled: true,
                         fillColor: GiColors.card,
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
@@ -156,17 +180,9 @@ class _GalleryPageState extends State<GalleryPage> {
                       segments: const [
                         ButtonSegment(value: 0, icon: Icon(Icons.photo_library_rounded), label: Text('Fotos')),
                         ButtonSegment(value: 1, icon: Icon(Icons.collections_bookmark_rounded), label: Text('Álbumes')),
-                        ButtonSegment(value: 2, icon: Icon(Icons.cloud_rounded), label: Text('Google Fotos')),
                       ],
                       selected: {_tab},
-                      onSelectionChanged: (s) {
-                        if (s.first == 2) {
-                          // Filtro por ubicación: ver lo que está en Google Fotos
-                          Navigator.of(context).push(MaterialPageRoute(builder: (_) => GooglePhotosPage(controller: widget.controller)));
-                          return;
-                        }
-                        setState(() => _tab = s.first);
-                      },
+                      onSelectionChanged: (s) => setState(() => _tab = s.first),
                     ),
                   const SizedBox(width: 8),
                   IconButton(key: const Key('btnGalleryRefresh'), tooltip: 'Actualizar', onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh_rounded)),
@@ -179,10 +195,54 @@ class _GalleryPageState extends State<GalleryPage> {
                 ],
               ]),
             ),
+            if (root != null && _all.isNotEmpty && !(_tab == 1 && _album == null)) _filters(),
             Expanded(child: _body(root, visible)),
           ],
         ),
       ),
+    );
+  }
+
+  /// Filtros usando los metadatos: tipo, cámara y fotos con ubicación.
+  Widget _filters() {
+    final cams = _cameras;
+    Widget chip(String key, String label, IconData icon, bool sel, VoidCallback onTap) => Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: FilterChip(
+            key: Key(key),
+            avatar: Icon(icon, size: 16),
+            label: Text(label),
+            selected: sel,
+            showCheckmark: false,
+            onSelected: (_) => onTap(),
+          ),
+        );
+    return SizedBox(
+      height: 46,
+      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 22), children: [
+        chip('filterAll', 'Todo', Icons.apps_rounded, _kind == null, () => setState(() => _kind = null)),
+        chip('filterPhotos', 'Fotos', Icons.photo_rounded, _kind == MediaKind.image, () => setState(() => _kind = MediaKind.image)),
+        chip('filterVideos', 'Videos', Icons.videocam_rounded, _kind == MediaKind.video, () => setState(() => _kind = MediaKind.video)),
+        chip('filterPlaces', 'Con ubicación', Icons.place_rounded, _onlyPlaces, () => setState(() => _onlyPlaces = !_onlyPlaces)),
+        if (cams.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: PopupMenuButton<String?>(
+              key: const Key('filterCamera'),
+              tooltip: 'Filtrar por cámara',
+              onSelected: (v) => setState(() => _camera = v == '' ? null : v),
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: '', child: Text('Todas las cámaras')),
+                for (final c in cams) PopupMenuItem(key: Key('camera_$c'), value: c, child: Text(c)),
+              ],
+              child: Chip(
+                avatar: const Icon(Icons.photo_camera_rounded, size: 16),
+                label: Text(_camera ?? 'Cámara'),
+                backgroundColor: _camera != null ? GiColors.violet.withValues(alpha: .35) : null,
+              ),
+            ),
+          ),
+      ]),
     );
   }
 
@@ -537,6 +597,10 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('${it.date.day} de ${_months[it.date.month - 1]} de ${it.date.year} · ${it.date.hour.toString().padLeft(2, '0')}:${it.date.minute.toString().padLeft(2, '0')}'),
                     Text('${SystemInfo.formatBytes(it.size)} · ${p.dirname(it.relPath) == '.' ? 'Carpeta principal' : p.dirname(it.relPath).replaceAll('\\', ' / ')}'),
+                    if (it.width != null && it.height != null) Text('${it.width} × ${it.height} px'),
+                    if (it.camera != null) Text('📷 ${it.camera}', key: const Key('viewerCamera')),
+                    if (it.hasLocation) Text('📍 ${it.latitude!.toStringAsFixed(5)}, ${it.longitude!.toStringAsFixed(5)}', key: const Key('viewerPlace')),
+                    if (it.description != null) Text('“${it.description}”'),
                   ]),
                 ),
               ),

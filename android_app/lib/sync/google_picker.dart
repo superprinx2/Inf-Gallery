@@ -158,6 +158,27 @@ class GooglePhotosPickerApi {
     return out;
   }
 
+  /// Descarga una versión reducida (miniatura o copia para ver), p. ej. `w400-h400-c`.
+  Future<File> downloadSized(PickedItem item, File target, String size) async {
+    final req = await _http.getUrl(Uri.parse('${item.baseUrl}=$size')).timeout(const Duration(seconds: 20));
+    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    final res = await req.close().timeout(const Duration(seconds: 60));
+    if (res.statusCode != 200) {
+      await res.drain<void>();
+      throw PickerException('No se pudo descargar ${item.filename} (${res.statusCode})');
+    }
+    await target.parent.create(recursive: true);
+    final tmp = File('${target.path}.part');
+    final sink = tmp.openWrite();
+    try {
+      await sink.addStream(res.timeout(const Duration(seconds: 60)));
+    } finally {
+      await sink.close();
+    }
+    await tmp.rename(target.path);
+    return target;
+  }
+
   /// Descarga el ORIGINAL (=d para fotos, =dv para videos).
   Future<File> download(PickedItem item, File target, {void Function(int got, int total)? onProgress}) async {
     final uri = Uri.parse('${item.baseUrl}=${item.isVideo ? 'dv' : 'd'}');

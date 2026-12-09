@@ -19,11 +19,15 @@
 | ☁️ **Google Fotos → laptop** | El programa de Windows abre Google Fotos en una ventana de Chrome **donde inicias sesión tú mismo**. Luego descarga cada foto **original**, comprueba que está completa y **solo entonces la borra** de Google Fotos (papelera o borrado permanente, tú eliges). |
 | 🔁 **Celular → laptop** | Mueve las fotos y videos guardados en el celular a la laptop. Cada archivo se borra del celular **solo cuando la laptop confirma que lo recibió idéntico** (misma huella SHA-256). Opción de mover automáticamente cada foto nueva. |
 | 🔒 **Sigue con el celular bloqueado** | Servicio en primer plano con notificación fija: la sincronización solo se detiene cuando tú la detienes o cierras la app. |
-| ⏯️ **Retoma donde quedó** | Todo el avance se guarda en un registro (`.galeria-infinite/progreso.jsonl` dentro de la carpeta destino). Si se corta la luz, el internet o cierras el programa, al volver continúa sin repetir nada. |
+| ⏯️ **Retoma donde quedó** | Todo el avance se guarda en un registro (`.galeria-infinite/progreso.jsonl` dentro de la carpeta destino). Si se corta la luz, se reinicia la laptop o se cierra el programa, al volver **continúa solo** la migración (salvo que tú la hayas pausado), reconoce lo que ya está en la laptop y no repite nada. |
+| ⚡ **Hasta 20 descargas a la vez** | Aprovecha tu internet: 1, 5, 10 o 20 fotos simultáneas (Ajustes). Lista la biblioteca completa de Google Fotos, también con más de 10 000 fotos y videos. |
+| 🏷️ **Metadatos guardados** | Fecha real, cámara, lente, GPS, tamaño, exposición, ISO y la descripción de Google se guardan en `.galeria-infinite/metadatos.jsonl` (sin tocar tus archivos) para ordenar y filtrar mejor. |
+| 📲 **Google Fotos desde el celular, sin laptop** | Entra con la cuenta de Gmail de tu celular (sin escribir contraseña) y elige en el selector oficial de Google qué fotos ver: aparecen en tu galería junto a las del celular. Se guarda una copia liviana para ver; el original sigue en Google Fotos. |
+| 🔑 **Tu cuenta de Chrome en el programa** | El programa detecta la cuenta de Google de tu Chrome y abre el inicio de sesión con ese correo ya puesto: solo confirmas (contraseña, PIN/huella de Windows o aviso en el celular). Se hace una sola vez. |
 | ☁️ **Mis fotos de Google** | En el programa y en la app: mira tu galería de Google Fotos, las ya migradas aparecen con ✓, elige cuáles pasar a la laptop (*Migrar seleccionadas*) o *Migrar todo*. En el celular se ve a través de la laptop, donde está tu sesión de Google. |
-| 🧭 **Filtro por ubicación** | En la galería del celular: **📱 Celular · ☁️ Google Fotos · 💻 Mi PC**. En el visor de la laptop, la pestaña *Google Fotos*. |
+| 🧭 **¿Dónde quieres ver tus fotos?** | Toca **Colección ▾** en el celular y marca con casillas **📱 Celular**, **💻 Laptop** y/o **☁️ Google Fotos**: si eliges varios los ves todos juntos, ordenados por fecha, con el origen de cada foto. Ideal si tu celular no tiene espacio: tus fotos de la laptop se ven igual desde la app. El menú de *Colección* quedó reducido a lo esencial. |
 | ✅ **Sincronización que confirma** | "¡Sincronizado!" con check verde en ambos lados; si la laptop cambió su código, el celular lo dice claro y ofrece *Escanear de nuevo*. |
-| 🖥️ **Visor de fotos en la laptop** | Botón *Ver mis fotos*: línea de tiempo por mes con miniaturas, álbumes por carpeta, búsqueda y visor a pantalla completa con zoom y flechas (← →). Abre videos con tu reproductor. |
+| 🖥️ **Pestaña Galería en el programa** | Junto a *Inicio*, *Google Fotos* y *Limpieza*: tus fotos como en el celular, por fechas, con filtros (fotos, videos, con ubicación, por cámara), búsqueda y visor a pantalla completa con zoom y flechas (← →). Abre videos con tu reproductor. |
 | 🔄 **Fotos nuevas automáticas** | Mientras la laptop esté encendida, cada 10 minutos revisa Google Fotos y trae lo nuevo a tu carpeta. Así nunca pierdes una foto, aunque se pierda el celular. |
 | 🖼️ **Ver las fotos de tu PC desde el celular** | La laptop sirve tu biblioteca por Wi-Fi: miniaturas, fotos a pantalla completa con zoom y videos. Lo que ves queda en la caché del celular para verlo aunque la laptop esté apagada. |
 | 🗂️ **Tres modos** | Enviar a la papelera, borrar de forma permanente, o **solo copiar** (conservar también en Google Fotos). |
@@ -108,9 +112,9 @@ cd android_app; flutter build apk --flavor libre -t lib/main_libre.dart --releas
 
 ## Pruebas
 
-- **gi_core:** 79 pruebas (incluye vigilancia de fotos nuevas, modo solo copiar, biblioteca con miniaturas y video por rangos, actualizaciones verificadas) (QR, verificación, carpetas, registro tras corte de luz, motor de migración con nube simulada: pausa/reanudar, sesión expirada, sin espacio, archivos corruptos que **nunca** se borran, 300 fotos de estrés, servidor Wi-Fi con autenticación y subidas simultáneas).
-- **Windows:** 49 pruebas (interfaz botón por botón, Google Fotos con Chrome real por DevTools, actualizaciones) + prueba real del instalador: instalar, actualizar de 1.0 a 1.1 con reapertura automática y desinstalar.
-- **Android:** 17 pruebas (sincronización y Fotos en mi PC con y sin conexión) + prueba real en emulador Android 14 (emparejar, mover fotos, borrado verificado y funcionamiento con la pantalla bloqueada).
+- **gi_core:** 97 pruebas (descargas simultáneas, retomar tras reinicio, metadatos) (incluye vigilancia de fotos nuevas, modo solo copiar, biblioteca con miniaturas y video por rangos, actualizaciones verificadas) (QR, verificación, carpetas, registro tras corte de luz, motor de migración con nube simulada: pausa/reanudar, sesión expirada, sin espacio, archivos corruptos que **nunca** se borran, 300 fotos de estrés, servidor Wi-Fi con autenticación y subidas simultáneas).
+- **Windows:** 61 pruebas (interfaz botón por botón, Google Fotos con Chrome real por DevTools, actualizaciones) + prueba real del instalador: instalar, actualizar de 1.0 a 1.1 con reapertura automática y desinstalar.
+- **Android:** 27 pruebas (Google Fotos con la cuenta del celular, sincronización, Fotos en mi PC con y sin conexión, vista combinada Celular + Laptop + Google Fotos) + prueba real en emulador Android 14 (emparejar, mover fotos, borrado verificado y funcionamiento con la pantalla bloqueada).
 
 ## Proyectos en los que se basa
 

@@ -4,13 +4,16 @@ import 'package:path/path.dart' as p;
 
 import '../services/app_controller.dart';
 import '../services/system_info.dart';
+import 'home_page.dart' show goBackFrom;
 import 'theme.dart';
 
 /// Asistente inteligente de limpieza: encuentra las fotos de Google Fotos que ya
 /// están en la laptop y las borra de la nube, verificando cada copia antes.
 class CleanupPage extends StatelessWidget {
   final AppController controller;
-  const CleanupPage({super.key, required this.controller});
+  /// Dentro de la pestaña "Limpieza" de la ventana principal.
+  final bool embedded;
+  const CleanupPage({super.key, required this.controller, this.embedded = false});
 
   void _snack(BuildContext context, String m, {bool error = false}) => ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
@@ -59,7 +62,7 @@ class CleanupPage extends StatelessWidget {
           body: SafeArea(
             child: ListView(padding: const EdgeInsets.all(24), children: [
               Row(children: [
-                IconButton(key: const Key('btnCleanupBack'), onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.arrow_back_rounded)),
+                IconButton(key: const Key('btnCleanupBack'), tooltip: 'Volver', onPressed: () => goBackFrom(context), icon: const Icon(Icons.arrow_back_rounded)),
                 const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.all(10),
