@@ -11,7 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Versión de Inf Gallery (se compara con la última publicada en GitHub).
-const String kGiVersion = '1.8.2';
+const String kGiVersion = '1.8.3';
 
 enum GiUpdateState { idle, checking, upToDate, available, downloading, readyToInstall, error }
 

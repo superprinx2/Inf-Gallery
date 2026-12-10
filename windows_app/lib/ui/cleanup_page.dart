@@ -179,6 +179,10 @@ class CleanupPage extends StatelessWidget {
                   ]),
                 ]),
               ),
+              if (c.drive != null) ...[
+                const SizedBox(height: 16),
+                _DriveCleanCard(controller: c),
+              ],
               if (c.cleanupMatches.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 StepCard(
@@ -236,4 +240,93 @@ class _Pill extends StatelessWidget {
           Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
         ]),
       );
+}
+
+
+/// Liberar Google Drive: solo lo que ya tiene copia completa en la laptop.
+class _DriveCleanCard extends StatelessWidget {
+  final AppController controller;
+  const _DriveCleanCard({required this.controller});
+
+  Future<void> _confirm(BuildContext context, {required bool permanent}) async {
+    final c = controller;
+    final list = [...c.driveCopied, if (permanent) ...c.driveInTrash];
+    final bytes = list.fold<int>(0, (a, r) => a + (r.size ?? 0));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: GiColors.card,
+        title: Text(permanent ? '¿Eliminar definitivamente de Drive?' : '¿Mover a la papelera de Drive?'),
+        content: Text(permanent
+            ? 'Se borrarán para siempre de Google Drive ${list.length} archivo(s) (${SystemInfo.formatBytes(bytes)}) y se liberará ese espacio. '
+                'NO se podrán recuperar desde Drive. Antes de borrar cada uno se comprueba que la copia de tu laptop está completa; los que no, no se tocan.'
+            : 'Se moverán a la papelera de Google Drive ${list.length} archivo(s) (${SystemInfo.formatBytes(bytes)}). '
+                'Se pueden recuperar durante 30 días, pero en Drive la papelera SIGUE ocupando espacio: para liberarlo, usa "Eliminar definitivamente".'),
+        actions: [
+          TextButton(key: const Key('btnDriveCleanCancel'), onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(
+              key: const Key('btnDriveCleanOk'),
+              style: permanent ? FilledButton.styleFrom(backgroundColor: GiColors.red) : null,
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(permanent ? 'Eliminar definitivamente' : 'Mover a la papelera')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final err = await c.cleanDrive(permanent: permanent);
+    if (err != null && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final copied = c.driveCopied, inTrash = c.driveInTrash;
+    final copiedBytes = copied.fold<int>(0, (a, r) => a + (r.size ?? 0));
+    final trashBytes = inTrash.fold<int>(0, (a, r) => a + (r.size ?? 0));
+    final busy = c.driveCleaning || c.isDriveRunning;
+    return StepCard(
+      title: 'Google Drive',
+      icon: Icons.add_to_drive_rounded,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('Imágenes y videos de tu Drive que ya están copiados en tu laptop. Antes de borrar cada uno se comprueba que la copia esté completa.',
+            style: TextStyle(color: GiColors.textDim)),
+        const SizedBox(height: 12),
+        Wrap(spacing: 10, runSpacing: 10, children: [
+          _Pill(key: const Key('pillDriveCopied'), icon: Icons.laptop_rounded, label: 'En Drive con copia', value: '${copied.length} · ${SystemInfo.formatBytes(copiedBytes)}', color: GiColors.green),
+          _Pill(key: const Key('pillDriveTrash'), icon: Icons.delete_rounded, label: 'En la papelera de Drive', value: '${inTrash.length} · ${SystemInfo.formatBytes(trashBytes)}', color: GiColors.pink),
+          _Pill(key: const Key('pillDriveDeleted'), icon: Icons.cloud_done_rounded, label: 'Liberados de Drive', value: '${c.driveDeletedCount}', color: GiColors.cyan),
+        ]),
+        if (c.driveCleanMessage != null) ...[
+          const SizedBox(height: 10),
+          Text(c.driveCleanMessage!, key: const Key('driveCleanMessage')),
+        ],
+        if (c.driveCleaning && c.driveCleanTotal > 0) ...[
+          const SizedBox(height: 8),
+          LinearProgressIndicator(value: c.driveCleanDone / c.driveCleanTotal),
+        ],
+        if (c.isDriveRunning) ...[
+          const SizedBox(height: 8),
+          const Text('Se está copiando Drive: espera a que termine para borrar.', style: TextStyle(color: GiColors.amber)),
+        ],
+        const SizedBox(height: 12),
+        Wrap(spacing: 10, runSpacing: 10, children: [
+          OutlinedButton.icon(
+            key: const Key('btnDriveTrash'),
+            onPressed: busy || copied.isEmpty ? null : () => _confirm(context, permanent: false),
+            icon: const Icon(Icons.delete_outline_rounded),
+            label: Text('Mover a la papelera de Drive (${copied.length})'),
+          ),
+          FilledButton.icon(
+            key: const Key('btnDrivePermanent'),
+            style: FilledButton.styleFrom(backgroundColor: GiColors.red),
+            onPressed: busy || copied.length + inTrash.length == 0 ? null : () => _confirm(context, permanent: true),
+            icon: const Icon(Icons.delete_forever_rounded),
+            label: Text('Eliminar definitivamente de Drive (${copied.length + inTrash.length})'),
+          ),
+        ]),
+      ]),
+    );
+  }
 }

@@ -555,7 +555,7 @@ class MigrationEngine {
     if (bestOwned <= 0 && expected != null && expected > 20) {
       // Google no entregó la lista (pasa si la página de Google no terminó de cargar).
       // Nunca se da por terminada así: se reintenta sola en unos minutos.
-      throw StateError('Google Fotos no entregó tu lista de fotos (0 de ~$expected). No se da por terminada: '
+      throw StateError('${idPrefix == 'gd:' ? 'Google Drive' : 'Google Fotos'} no entregó tu lista de fotos (0 de ~$expected). No se da por terminada: '
           'se reintenta sola en unos minutos. Si sigue igual, cierra y abre la ventana de Google.');
     }
     await _saveCount(bestOwned);
@@ -582,7 +582,8 @@ class MigrationEngine {
       final j = jsonDecode(_countFile.readAsStringSync()) as Map;
       final owned = (j['owned'] as num).toInt();
       final at = DateTime.parse(j['at'] as String);
-      final removed = deleteMode == DeleteMode.keep ? 0 : _mine.where((r) => r.status == ItemStatus.deleted && r.time.isAfter(at)).length;
+      // Lo borrado desde entonces (por la migración o por el asistente de limpieza).
+      final removed = _mine.where((r) => r.status == ItemStatus.deleted && r.time.isAfter(at)).length;
       final e = owned - removed;
       return e > 0 ? e : null;
     } catch (_) {

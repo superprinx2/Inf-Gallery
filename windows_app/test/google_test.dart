@@ -406,14 +406,14 @@ void driveTests() {
       expect(GoogleDriveSource.learnFromRequest('https://clients6.google.com/batch/drive/v2internal?key=AIzaB', const {})!['key'], 'AIzaB');
     });
 
-    test('descarga desde los enlaces de Drive y nunca borra', () async {
+    test('descarga desde los enlaces de Drive; borrar solo con Chrome conectado', () async {
       final uris = GoogleDriveSource.downloadUris('a b');
       expect(uris.first.host, 'drive.usercontent.google.com');
       expect(uris.first.queryParameters['id'], 'a b');
       expect(uris.first.queryParameters['confirm'], 't');
       final d = GoogleDriveSource(port: 1);
-      expect(d.canDeletePermanently, isFalse);
-      await expectLater(d.trash([const CloudItem(id: 'x')]), throwsUnsupportedError);
+      expect(d.canDeletePermanently, isTrue, reason: 'el asistente de limpieza puede liberar Drive');
+      await expectLater(d.trash([const CloudItem(id: 'x')]), throwsA(isA<CloudAuthException>()), reason: 'sin Chrome no se borra nada');
       await d.dispose();
     });
   });

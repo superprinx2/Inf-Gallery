@@ -22,6 +22,7 @@ Uint8List jpeg(int size, int seed) {
 class FakeDrive implements CloudSource {
   final Map<String, Uint8List> files = {};
   final Set<String> trashed = {};
+  final Set<String> deleted = {};
   int listed = 0;
   void add(int n) {
     for (var i = 0; i < n; i++) {
@@ -33,7 +34,8 @@ class FakeDrive implements CloudSource {
   Future<CloudPage> listPage(String? cursor) async {
     listed++;
     return CloudPage([
-      for (final e in files.entries) CloudItem(id: e.key, fileName: 'DRIVE_${e.key}.jpg', size: e.value.length, taken: DateTime(2019, 5, 1)),
+      for (final e in files.entries)
+        if (!trashed.contains(e.key) && !deleted.contains(e.key)) CloudItem(id: e.key, fileName: 'DRIVE_${e.key}.jpg', size: e.value.length, taken: DateTime(2019, 5, 1)),
     ], null);
   }
 
@@ -44,9 +46,9 @@ class FakeDrive implements CloudSource {
   @override
   Future<void> trash(List<CloudItem> items) async => trashed.addAll(items.map((e) => e.id));
   @override
-  Future<void> deletePermanently(List<CloudItem> items) async => trashed.addAll(items.map((e) => e.id));
+  Future<void> deletePermanently(List<CloudItem> items) async => deleted.addAll(items.map((e) => e.id));
   @override
-  bool get canDeletePermanently => false;
+  bool get canDeletePermanently => true;
 }
 
 class FakeGoogle implements GoogleConnector {
@@ -495,6 +497,24 @@ void main() {
     await tester.runAsync(() => controller.refreshGoogleForTest());
     await tester.pump();
     expect(drive.listed, listed);
+    // Asistente de limpieza: liberar Drive (solo lo que tiene copia completa).
+    final changed = controller.driveCopied.firstWhere((r) => r.name == 'DRIVE_d1.jpg');
+    await tester.runAsync(() => File(changed.path!).writeAsBytes([1, 2, 3])); // copia dañada: no se toca
+    expect(await tester.runAsync(() => controller.cleanDrive(permanent: false)), isNull);
+    expect(drive.trashed.length, 3);
+    expect(drive.trashed.contains('d1'), isFalse, reason: 'su copia en la laptop no está completa');
+    expect(controller.driveCleanMessage, contains('1 no se tocaron'));
+    expect(controller.driveInTrash.length, 3);
+    expect(await tester.runAsync(() => controller.cleanDrive(permanent: true)), isNull);
+    expect(drive.deleted, containsAll(drive.trashed), reason: 'lo de la papelera también se borra para siempre');
+    expect(drive.deleted.contains('d1'), isFalse);
+    expect(controller.driveDeletedCount, 3);
+    expect(controller.driveCleanMessage, contains('borrados para siempre'));
+    // La siguiente revisión de Drive no se asusta porque haya menos archivos.
+    final eng = MigrationEngine(source: drive, ledger: controller.ledger!, layout: DestinationLayout(p.join(tmp.path, 'DR'), FolderLayout.yearMonth), deleteMode: DeleteMode.keep, idPrefix: 'gd:');
+    await tester.runAsync(() => eng.start());
+    expect(eng.snapshot.state, EngineState.finished, reason: eng.snapshot.message);
+    await tester.runAsync(() => eng.dispose());
     // Se puede apagar.
     await tester.ensureVisible(find.byKey(const Key('switchDrive')));
     await tester.tap(find.byKey(const Key('switchDrive')));

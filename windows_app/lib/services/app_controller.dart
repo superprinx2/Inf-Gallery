@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:gi_core/gi_core.dart';
 import 'package:path/path.dart' as p;
@@ -841,6 +842,123 @@ class AppController extends ChangeNotifier implements SyncHost {
       }
       _notify();
     });
+  }
+
+  // ---------------------------------------------------- Limpieza de Drive
+
+  /// Copiados de Drive que todavía están en Drive.
+  List<LedgerRecord> get driveCopied => _ledger?.records.where((r) => r.id.startsWith('gd:') && r.status == ItemStatus.kept).toList() ?? const [];
+
+  /// Ya movidos a la papelera de Drive (siguen ocupando espacio en Google).
+  List<LedgerRecord> get driveInTrash =>
+      _ledger?.records.where((r) => r.id.startsWith('gd:') && r.status == ItemStatus.deleted && r.key == 'drive-trash').toList() ?? const [];
+
+  /// Borrados para siempre de Drive.
+  int get driveDeletedCount => _ledger?.records.where((r) => r.id.startsWith('gd:') && r.status == ItemStatus.deleted && r.key != 'drive-trash').length ?? 0;
+
+  bool driveCleaning = false;
+  String? driveCleanMessage;
+  int driveCleanDone = 0, driveCleanTotal = 0;
+
+  /// ¿La copia de la laptop está completa? (mismo tamaño y misma huella SHA-256).
+  static Future<bool> verifyLocalCopy(LedgerRecord r) async {
+    final path = r.path;
+    if (path == null) return false;
+    final f = File(path);
+    try {
+      if (!await f.exists()) return false;
+      if (r.size != null && await f.length() != r.size) return false;
+      if (r.sha256 != null && r.sha256!.isNotEmpty) {
+        final digest = await sha256.bind(f.openRead()).first;
+        if (digest.toString() != r.sha256!.toLowerCase()) return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Libera Drive: manda a la papelera (o borra para siempre) SOLO los archivos
+  /// de Drive cuya copia en la laptop se comprobó completa justo antes.
+  Future<String?> cleanDrive({required bool permanent}) async {
+    final d = drive, l = _ledger;
+    if (d == null || l == null) return 'Primero elige la carpeta de tus fotos.';
+    if (driveCleaning) return null;
+    if (isDriveRunning) return 'Espera a que termine la copia de Drive en curso.';
+    final todo = [...driveCopied, if (permanent) ...driveInTrash];
+    if (todo.isEmpty) return 'No hay archivos de Drive con copia para borrar.';
+    driveCleaning = true;
+    driveCleanDone = 0;
+    driveCleanTotal = todo.length;
+    driveCleanMessage = 'Comprobando las copias de tu laptop…';
+    _notify();
+    var ok = 0, noCopy = 0, failed = 0;
+    String? lastError;
+    try {
+      for (var i = 0; i < todo.length; i += 20) {
+        final batch = todo.sublist(i, i + 20 > todo.length ? todo.length : i + 20);
+        final verified = <LedgerRecord>[];
+        for (final r in batch) {
+          if (await verifyLocalCopy(r)) {
+            verified.add(r);
+          } else {
+            noCopy++;
+          }
+        }
+        Future<void> mark(LedgerRecord r) async {
+          ok++;
+          await l.record(LedgerRecord(
+              id: r.id, status: ItemStatus.deleted, time: DateTime.now(), name: r.name, path: r.path, sha256: r.sha256, size: r.size, key: permanent ? 'drive-deleted' : 'drive-trash'));
+        }
+
+        Future<void> apply(List<LedgerRecord> rs) {
+          final items = [for (final r in rs) CloudItem(id: r.id.substring(3), fileName: r.name, size: r.size)];
+          return permanent ? d.deletePermanently(items) : d.trash(items);
+        }
+
+        if (verified.isNotEmpty) {
+          try {
+            await apply(verified);
+            for (final r in verified) {
+              await mark(r);
+            }
+          } on CloudAuthException {
+            rethrow;
+          } catch (_) {
+            // Uno a uno, para saber cuáles fallaron.
+            for (final r in verified) {
+              try {
+                await apply([r]);
+                await mark(r);
+              } on CloudAuthException {
+                rethrow;
+              } catch (e) {
+                failed++;
+                lastError = '$e';
+              }
+            }
+          }
+        }
+        driveCleanDone = i + batch.length;
+        driveCleanMessage = '${permanent ? 'Borrando de Drive' : 'Moviendo a la papelera de Drive'}… $driveCleanDone de ${todo.length}';
+        _notify();
+      }
+      driveCleanMessage = [
+        permanent ? 'Listo: $ok archivo(s) borrados para siempre de Drive (se liberó su espacio).' : 'Listo: $ok archivo(s) en la papelera de Drive. Ojo: siguen ocupando espacio hasta que se eliminen definitivamente.',
+        if (noCopy > 0) '$noCopy no se tocaron porque su copia en la laptop no está completa (falta o cambió).',
+        if (failed > 0) '$failed no se pudieron borrar: $lastError',
+      ].join(' ');
+      return null;
+    } on CloudAuthException catch (e) {
+      driveCleanMessage = 'Se detuvo: $e';
+      return '$e';
+    } catch (e) {
+      driveCleanMessage = 'Se detuvo: $e';
+      return '$e';
+    } finally {
+      driveCleaning = false;
+      _notify();
+    }
   }
 
   /// Informe para soporte ("Ver errores" en Ajustes): todo lo que hace falta para

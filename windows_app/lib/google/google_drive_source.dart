@@ -113,9 +113,10 @@ class GoogleDriveSource implements CloudSource {
         // se prueba con y sin X-Origin (Google lo rechaza a veces: "XD3").
         const fromWeb = learned && learned.key === key && learned.headers;
         const variants = fromWeb ? [Object.assign({}, learned.headers)] : [{'X-Goog-AuthUser': '0', 'X-Origin': origin}, {'X-Goog-AuthUser': '0'}];
-        let r = null;
+        let r = null, usedH = null;
         for (const h of variants) {
           h['Authorization'] = authHeader;
+          usedH = h;
           r = await fetch(u.toString(), {credentials: 'include', headers: h});
           if (r.ok || r.status !== 400) break;
         }
@@ -126,7 +127,8 @@ class GoogleDriveSource implements CloudSource {
           continue;
         }
         const j = await r.json();
-        window.__giDriveCfg = {api: api.name, key};
+        const keepH = Object.assign({}, usedH); delete keepH['Authorization'];
+        window.__giDriveCfg = {api: api.name, key, url: api.url, headers: keepH};
         const raw = j[api.list] || [];
         const files = raw.map(f => api.name !== 'v2internal'
           ? {id: f.id, name: f.name, mime: f.mimeType, size: f.size, md5: f.md5Checksum, taken: (f.imageMediaMetadata || {}).time || null, created: f.createdTime || f.modifiedTime || null}
@@ -342,12 +344,92 @@ class GoogleDriveSource implements CloudSource {
   }
 
   /// Drive solo se copia: nunca se borra nada de ahí.
+  /// Manda a la papelera ("trash") o borra para siempre ("delete") archivos de
+  /// Drive, con la misma clave y cabeceras con las que se leyó la lista.
+  static const _mutateJs = r'''async (ids, op) => {
+  const cfg = window.__giDriveCfg;
+  if (!cfg) return JSON.stringify({ok: false, error: 'primero hay que leer la lista de Drive'});
+  const ck = (n) => { const m = document.cookie.match(new RegExp('(?:^|; )' + n + '=([^;]+)')); return m ? m[1] : null; };
+  const origin = location.origin;
+  const sha1 = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const auth = async () => {
+    const ts = Math.floor(Date.now() / 1000);
+    const parts = [];
+    for (const [cookie, label] of [['SAPISID', 'SAPISIDHASH'], ['__Secure-1PAPISID', 'SAPISID1PHASH'], ['__Secure-3PAPISID', 'SAPISID3PHASH']]) {
+      const v = ck(cookie);
+      if (v) parts.push(label + ' ' + ts + '_' + await sha1(ts + ' ' + v + ' ' + origin));
+    }
+    return parts.join(' ');
+  };
+  const authHeader = await auth();
+  if (!authHeader) return JSON.stringify({ok: false, auth: false, error: 'sin sesión de Google en Drive'});
+  const v2 = cfg.api === 'v2internal';
+  const done = [], failed = [];
+  for (const id of ids) {
+    const u = new URL(cfg.url + '/' + encodeURIComponent(id) + (op === 'trash' && v2 ? '/trash' : ''));
+    if (cfg.key) u.searchParams.set('key', cfg.key);
+    const h = Object.assign({}, cfg.headers || {}, {'Authorization': authHeader});
+    let init = {credentials: 'include', headers: h};
+    if (op === 'delete') init.method = 'DELETE';
+    else if (v2) init.method = 'POST';
+    else { init.method = 'PATCH'; h['Content-Type'] = 'application/json'; init.body = JSON.stringify({trashed: true}); }
+    let ok = false, err = '';
+    for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
+      try {
+        const r = await fetch(u.toString(), init);
+        // 404: ya no existe en Drive (cuenta como hecho).
+        if (r.ok || r.status === 204 || r.status === 404) ok = true;
+        else {
+          let body = ''; try { body = (await r.text()).replace(/\s+/g, ' ').slice(0, 120); } catch (_) {}
+          err = 'HTTP ' + r.status + ' ' + body;
+          if (r.status !== 429 && r.status < 500) break;
+          await new Promise(res => setTimeout(res, 1500 * attempt));
+        }
+      } catch (e) { err = String(e); await new Promise(res => setTimeout(res, 1500 * attempt)); }
+    }
+    (ok ? done : failed).push(ok ? id : {id, error: err});
+  }
+  return JSON.stringify({ok: true, done, failed});
+}''';
+
+  /// Resultado de mandar a la papelera o borrar en Drive.
+  Future<({List<String> done, Map<String, String> failed})> mutate(List<String> ids, {required bool permanent}) async {
+    final page = await _ensurePage();
+    var ready = await page.evaluate('!!window.__giDriveCfg');
+    if (ready != true) {
+      await listPage(null); // aprende la clave y cabeceras que funcionan
+    }
+    Object? r;
+    try {
+      r = await page.evaluate('($_mutateJs)(${jsonEncode(ids)}, ${jsonEncode(permanent ? 'delete' : 'trash')})', timeout: Duration(seconds: 60 + ids.length * 15));
+    } on CdpException catch (e) {
+      _page = null;
+      throw CloudAuthException('Se perdió la conexión con Chrome: $e');
+    }
+    if (r is! String) throw StateError('Respuesta inesperada de Google Drive');
+    final j = jsonDecode(r) as Map;
+    if (j['auth'] == false) throw const CloudAuthException('Inicia sesión con Google en la ventana de Chrome para ver tu Drive');
+    if (j['ok'] != true) throw StateError('Google Drive no respondió (${j['error']})');
+    return (
+      done: [for (final d in (j['done'] as List? ?? const [])) '$d'],
+      failed: {for (final f in (j['failed'] as List? ?? const [])) if (f is Map) '${f['id']}': '${f['error']}'},
+    );
+  }
+
+  /// A la papelera de Drive (se recupera 30 días; sigue ocupando espacio).
   @override
-  Future<void> trash(List<CloudItem> items) async => throw UnsupportedError('Inf Gallery no borra nada de Google Drive');
+  Future<void> trash(List<CloudItem> items) async {
+    final r = await mutate(items.map((e) => e.id).toList(), permanent: false);
+    if (r.failed.isNotEmpty) throw StateError('Drive no dejó mover ${r.failed.length} archivo(s): ${r.failed.values.first}');
+  }
+
+  /// Borrar para siempre de Drive (libera el espacio).
+  @override
+  Future<void> deletePermanently(List<CloudItem> items) async {
+    final r = await mutate(items.map((e) => e.id).toList(), permanent: true);
+    if (r.failed.isNotEmpty) throw StateError('Drive no dejó borrar ${r.failed.length} archivo(s): ${r.failed.values.first}');
+  }
 
   @override
-  Future<void> deletePermanently(List<CloudItem> items) async => throw UnsupportedError('Inf Gallery no borra nada de Google Drive');
-
-  @override
-  bool get canDeletePermanently => false;
+  bool get canDeletePermanently => true;
 }
