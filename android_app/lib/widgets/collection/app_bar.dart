@@ -1,9 +1,11 @@
+import 'package:aves/sync/gi_phone_filters.dart';
 import 'package:aves/sync/source_switcher.dart';
 import 'dart:async';
 import 'dart:math';
 
 import 'package:aves/app_mode.dart';
 import 'package:aves/model/entry/entry.dart';
+import 'package:aves/model/entry/extensions/favourites.dart';
 import 'package:aves/model/entry/extensions/props.dart';
 import 'package:aves/model/filters/container/dynamic_album.dart';
 import 'package:aves/model/filters/container/set_and.dart';
@@ -331,6 +333,7 @@ class _CollectionAppBarState extends State<CollectionAppBar> with RouteAware, Si
             date: e.bestDate,
             isVideo: e.isVideo,
             size: e.sizeBytes ?? 0,
+            favorite: e.isFavourite,
             thumb: () => LayoutBuilder(
               builder: (context, box) => ThumbnailImage(entry: e, extent: box.maxWidth, devicePixelRatio: MediaQuery.devicePixelRatioOf(context), fit: BoxFit.cover),
             ),
@@ -412,6 +415,14 @@ class _CollectionAppBarState extends State<CollectionAppBar> with RouteAware, Si
             canApply: canApply,
           )
         : [
+            // Inf Gallery: filtros básicos (fotos/videos, favoritos, fecha).
+            if (appMode.canNavigate && !appMode.isPickingMedia && !isTrash && !isSelecting)
+              IconButton(
+                key: const Key('btnGiPhoneFilters'),
+                tooltip: 'Filtrar',
+                onPressed: () => GiPhoneFilters.show(context, collection),
+                icon: Icon(collection.filters.any(GiPhoneFilters.isOurs) ? Icons.filter_alt_rounded : Icons.filter_alt_outlined),
+              ),
             ..._buildMobileActions(
               context: context,
               appMode: appMode,

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:aves/sync/gi_filters.dart';
+import 'package:aves/sync/gi_phone_filters.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:aves/sync/sync_page.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -278,6 +280,42 @@ void main() {
     await waitUntil(t, () => find.text('Falta configurar la laptop').evaluate().isNotEmpty);
     expect(pc.starts, 0);
     await shutdown(t);
+  });
+
+  testWidgets('al abrir la app (o volver a ella) se conecta sola con la laptop vinculada', (t) async {
+    await boot(t);
+    final c = SyncController.instance;
+    // Vinculada antes, pero sin la sincronización activa (app recién abierta).
+    c.pairing = PairingInfo.tryDecode(qr());
+    await real(t, () => c.stop());
+    expect(c.isActive, isFalse);
+    await real(t, () => c.autoConnect());
+    expect(c.isActive, isTrue, reason: 'no hace falta entrar en "Sincronizar con PC"');
+    await waitUntil(t, () => c.state == LinkState.connected);
+    expect(c.state, LinkState.connected);
+    // Volver a la app con todo activo: solo revisa enseguida (no duplica nada).
+    await real(t, () => c.autoConnect());
+    expect(c.isActive, isTrue);
+    // Sin vincular: no hace nada.
+    await real(t, () => c.forget());
+    await real(t, () => c.autoConnect());
+    expect(c.isActive, isFalse);
+    await shutdown(t);
+  });
+
+  test('filtros del modo celular: se convierten en los filtros de la galería y vuelven igual', () {
+    for (final f in const [
+      GiFilter(kind: GiKind.photo),
+      GiFilter(kind: GiKind.video, favorites: true),
+      GiFilter(year: 2023),
+      GiFilter(kind: GiKind.photo, favorites: true, year: 2021, month: 6),
+      GiFilter.none,
+    ]) {
+      final filters = GiPhoneFilters.toFilters(f);
+      expect(filters.every(GiPhoneFilters.isOurs), isTrue);
+      expect(GiPhoneFilters.fromFilters(filters), f);
+    }
+    expect(GiPhoneFilters.toFilters(GiFilter.none), isEmpty);
   });
 
   testWidgets('la laptop se apaga: pasa a "Buscando…" sin cerrarse', (t) async {

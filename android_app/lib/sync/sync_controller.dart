@@ -142,6 +142,23 @@ class SyncController extends ChangeNotifier {
 
   void attachSource(CollectionSource source) => _source = source;
 
+  /// Al abrir la app (o volver a ella): conectar solo con la laptop, sin tener
+  /// que entrar en "Sincronizar con PC". No arranca si la detuviste tú.
+  Future<void> autoConnect({CollectionSource? source}) async {
+    try {
+      if (source != null) _source = source;
+      await load();
+      if (pairing == null || state == LinkState.needsRescan) return;
+      if (isActive) {
+        // Ya estaba activa: revisar enseguida (y mandar lo nuevo si está activado).
+        unawaited(_beat().then((_) => _maybeAutoMove()));
+        return;
+      }
+      if (await SyncNative.wasStoppedByUser() && !await SyncNative.isRunning()) return;
+      await start();
+    } catch (_) {}
+  }
+
   /// Procesa el texto leído del QR. Devuelve un mensaje de error o null si todo salió bien.
   Future<String?> pairWith(String raw) async {
     final info = PairingInfo.tryDecode(raw);

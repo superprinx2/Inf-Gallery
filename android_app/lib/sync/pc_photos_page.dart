@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:aves/services/common/services.dart';
 import 'package:aves/sync/sync_controller.dart';
+import 'package:aves/sync/gi_filters.dart';
+import 'package:aves/sync/gi_fullscreen.dart';
 import 'package:aves/sync/sync_page.dart' show GiColors, formatBytes;
 import 'package:gi_core/gi_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,10 +18,18 @@ class PcPhotoCache {
   static final PcPhotoCache instance = PcPhotoCache._();
 
   /// Para pruebas.
-  Future<Directory> Function() baseDirProvider = () async => Directory('${(await getApplicationSupportDirectory()).path}/pc_cache');
+  Future<Directory> Function() _baseDirProvider = () async => Directory('${(await getApplicationSupportDirectory()).path}/pc_cache');
+  Future<Directory> Function() get baseDirProvider => _baseDirProvider;
+
+  /// Cambiar la carpeta de la caché (también olvida la anterior).
+  set baseDirProvider(Future<Directory> Function() f) {
+    _baseDirProvider = f;
+    _base = null;
+  }
+
   Directory? _base;
 
-  Future<Directory> base() async => _base ??= await baseDirProvider();
+  Future<Directory> base() async => _base ??= await _baseDirProvider();
   final Map<String, Directory> _subs = {};
   Future<Directory> _sub(String name) async {
     final known = _subs[name];
@@ -274,18 +284,38 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
   bool _online = false;
   bool _loading = true;
   String? _error;
+  GiFilter _filter = GiFilter.none;
+  final _favs = GiPcFavorites.instance;
 
   @override
   void initState() {
     super.initState();
+    _favs.addListener(_onFavs);
+    unawaited(_favs.load());
+    c.addListener(_onLink);
     _load();
   }
 
   @override
   void dispose() {
+    _favs.removeListener(_onFavs);
+    c.removeListener(_onLink);
     _scroll.dispose();
     super.dispose();
   }
+
+  void _onFavs() {
+    if (mounted) setState(() {});
+  }
+
+  // Si la laptop se conecta con la página abierta, se actualiza sola.
+  void _onLink() {
+    if (mounted && !_online && !_loading && c.state == LinkState.connected) unawaited(_refresh());
+  }
+
+  List<LibraryItem> get _visible => _filter.isEmpty
+      ? _items
+      : _items.where((it) => _filter.matches(isVideo: it.kind == MediaKind.video, favorite: _favs.isFavorite(it.id), date: it.date)).toList();
 
   Future<void> _load() async {
     final cached = await PcPhotoCache.instance.loadList();
@@ -331,7 +361,7 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
   Map<String, List<LibraryItem>> get _byMonth {
     const months = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
     final out = <String, List<LibraryItem>>{};
-    for (final it in _items) {
+    for (final it in _visible) {
       out.putIfAbsent('${months[it.date.month - 1]} ${it.date.year}', () => []).add(it);
     }
     return out;
@@ -361,6 +391,7 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
   @override
   Widget build(BuildContext context) {
     final groups = _byMonth;
+    final visible = _visible;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Fotos en mi PC'),
@@ -382,6 +413,14 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverToBoxAdapter(child: _StatusBar(online: _online, loading: _loading, count: _items.length, error: _error, pcName: c.pcName)),
+            if (_items.isNotEmpty)
+              SliverToBoxAdapter(
+                child: GiFilterBar(value: _filter, shown: visible.length, dates: _items.map((e) => e.date), onChanged: (f) => setState(() => _filter = f)),
+              ),
+            if (_items.isNotEmpty && visible.isEmpty)
+              const SliverToBoxAdapter(
+                child: Padding(padding: EdgeInsets.all(32), child: Text('Ninguna foto coincide con los filtros.', key: Key('pcNoMatch'), textAlign: TextAlign.center)),
+              ),
             if (_items.isEmpty && !_loading)
               const SliverFillRemaining(
                 hasScrollBody: false,
@@ -409,9 +448,13 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
                       return GestureDetector(
                         key: Key('pcThumb_${it.name}'),
                         onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => GiPcViewer(items: _items, index: _items.indexOf(it), controller: c, online: _online),
+                          builder: (_) => GiPcViewer(items: visible, index: visible.indexOf(it), controller: c, online: _online),
                         )),
-                        child: GiPcThumb(item: it, controller: c, online: _online),
+                        child: Stack(fit: StackFit.expand, children: [
+                          GiPcThumb(item: it, controller: c, online: _online),
+                          if (_favs.isFavorite(it.id))
+                            const Positioned(right: 4, top: 4, child: Icon(Icons.star_rounded, size: 18, color: Colors.amber, shadows: [Shadow(blurRadius: 4)])),
+                        ]),
                       );
                     },
                     childCount: g.value.length,
@@ -602,14 +645,20 @@ class _GiPcViewerState extends State<GiPcViewer> {
   @override
   Widget build(BuildContext context) {
     final it = widget.items[_index];
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black54,
-        foregroundColor: Colors.white,
-        title: Text(it.name, style: const TextStyle(fontSize: 15)),
-        actions: [Center(child: Padding(padding: const EdgeInsets.only(right: 16), child: Text(formatBytes(it.size))))],
-      ),
+    final favs = GiPcFavorites.instance;
+    return ListenableBuilder(
+      listenable: favs,
+      builder: (context, _) => GiFullscreenScaffold(
+      title: it.name,
+      actions: [
+        IconButton(
+          key: const Key('btnPcFavorite'),
+          tooltip: favs.isFavorite(it.id) ? 'Quitar de favoritos' : 'Añadir a favoritos',
+          onPressed: () => favs.toggle(it.id),
+          icon: Icon(favs.isFavorite(it.id) ? Icons.star_rounded : Icons.star_border_rounded, color: favs.isFavorite(it.id) ? Colors.amber : Colors.white),
+        ),
+        Center(child: Padding(padding: const EdgeInsets.only(right: 16), child: Text(formatBytes(it.size)))),
+      ],
       body: PageView.builder(
         controller: _pc,
         itemCount: widget.items.length,
@@ -618,6 +667,7 @@ class _GiPcViewerState extends State<GiPcViewer> {
           _prefetch(i);
         },
         itemBuilder: (context, i) => _FullItem(item: widget.items[i], controller: widget.controller, online: widget.online),
+      ),
       ),
     );
   }
@@ -761,7 +811,7 @@ class _FullItemState extends State<_FullItem> {
       if (_file != null && !_original && widget.online && !_loading)
         Positioned(
           right: 12,
-          bottom: 24,
+          bottom: GiFullscreen.bottomInset(context),
           child: FilledButton.tonalIcon(
             key: const Key('btnPcOriginal'),
             onPressed: loadOriginal,
@@ -773,7 +823,7 @@ class _FullItemState extends State<_FullItem> {
         Positioned(
           left: 16,
           right: 16,
-          bottom: 32,
+          bottom: GiFullscreen.bottomInset(context) + 8,
           child: Text(_error!, key: const Key('pcViewerError'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
         ),
     ]);

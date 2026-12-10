@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:aves/sync/gi_filters.dart';
+import 'package:aves/sync/gi_fullscreen.dart';
 import 'package:aves/sync/google_phone_library.dart';
 import 'package:aves/sync/google_photos_page.dart' show GiCloudThumb;
 import 'package:aves/sync/google_picker_page.dart' show GiGooglePickerPage, GiPickerDest;
@@ -21,9 +23,10 @@ class GiPhoneItem {
   final DateTime? date;
   final bool isVideo;
   final int size;
+  final bool favorite;
   /// Miniatura (la de la galería del celular); si falta se usa el archivo.
   final Widget Function()? thumb;
-  const GiPhoneItem({required this.path, required this.name, required this.date, required this.isVideo, this.size = 0, this.thumb});
+  const GiPhoneItem({required this.path, required this.name, required this.date, required this.isVideo, this.size = 0, this.thumb, this.favorite = false});
 }
 
 /// Qué orígenes eligió ver el usuario (se recuerda).
@@ -167,12 +170,27 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
   List<GooglePhoneItem> _gphone = [];
   String _gBase = '';
   GiSource? _only; // filtro rápido dentro de la vista
+  GiFilter _filter = GiFilter.none;
 
   @override
   void initState() {
     super.initState();
+    GiPcFavorites.instance.addListener(_onFavs);
+    unawaited(GiPcFavorites.instance.load());
     _load();
   }
+
+  @override
+  void dispose() {
+    GiPcFavorites.instance.removeListener(_onFavs);
+    super.dispose();
+  }
+
+  void _onFavs() {
+    if (mounted) setState(() {});
+  }
+
+  bool _isFav(_UItem it) => it.phone?.favorite ?? (it.pc != null && GiPcFavorites.instance.isFavorite(it.pc!.id));
 
   Future<void> _load() async {
     setState(() => _loading = true);
@@ -254,7 +272,8 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
       }
     }
     out.sort((a, b) => b.date.compareTo(a.date));
-    return out;
+    if (_filter.isEmpty) return out;
+    return out.where((it) => _filter.matches(isVideo: it.isVideo, favorite: _isFav(it), date: it.date.year <= 1970 ? null : it.date)).toList();
   }
 
   Future<void> _change() async {
@@ -288,9 +307,8 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
         final path = it.phone!.path;
         if (path == null || it.isVideo) return;
         Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => Scaffold(
-            backgroundColor: Colors.black,
-            appBar: AppBar(backgroundColor: Colors.black54, foregroundColor: Colors.white, title: Text(it.phone!.name, style: const TextStyle(fontSize: 15))),
+          builder: (_) => GiFullscreenScaffold(
+            title: it.phone!.name,
             body: InteractiveViewer(maxScale: 8, child: Center(child: Image.file(File(path), fit: BoxFit.contain))),
           ),
         ));
@@ -299,9 +317,8 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
         final view = File('$_gBase/vista/${GooglePhoneLibrary.safe(g.id)}.jpg');
         final thumb = File('$_gBase/thumbs/${GooglePhoneLibrary.safe(g.id)}.jpg');
         Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => Scaffold(
-            backgroundColor: Colors.black,
-            appBar: AppBar(backgroundColor: Colors.black54, foregroundColor: Colors.white, title: Text(g.name, style: const TextStyle(fontSize: 15))),
+          builder: (_) => GiFullscreenScaffold(
+            title: g.name,
             body: Stack(children: [
               Positioned.fill(
                 child: InteractiveViewer(
@@ -310,11 +327,13 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
                 ),
               ),
               if (g.isVideo)
-                const Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 24,
-                  child: Text('Video: vista previa. El video completo está en tu Google Fotos.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+                Builder(
+                  builder: (context) => Positioned(
+                    left: 16,
+                    right: 16,
+                    bottom: GiFullscreen.bottomInset(context),
+                    child: const Text('Video: vista previa. El video completo está en tu Google Fotos.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+                  ),
                 ),
             ]),
           ),
@@ -322,9 +341,8 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
       case GiSource.google:
         final id = it.cloud!['id'] as String;
         Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => Scaffold(
-            backgroundColor: Colors.black,
-            appBar: AppBar(backgroundColor: Colors.black54, foregroundColor: Colors.white, title: Text((it.cloud!['name'] as String?) ?? 'Google Fotos', style: const TextStyle(fontSize: 15))),
+          builder: (_) => GiFullscreenScaffold(
+            title: (it.cloud!['name'] as String?) ?? 'Google Fotos',
             body: InteractiveViewer(maxScale: 6, child: Center(child: AspectRatio(aspectRatio: 1, child: GiCloudThumb(id: id, controller: c)))),
           ),
         ));
@@ -381,6 +399,14 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
                     ),
                   ),
               ])),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: GiFilterBar(
+              value: _filter,
+              shown: merged.length,
+              dates: [for (final p in _phone) p.date, for (final p in _pc) p.date, for (final g in _gphone) g.created],
+              onChanged: (f) => setState(() => _filter = f),
             ),
           ),
           if (_sources.contains(GiSource.pc) && !_pcOnline && _pc.isNotEmpty)

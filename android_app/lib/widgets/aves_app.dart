@@ -1,4 +1,5 @@
 import 'package:aves/sync/gi_updates.dart';
+import 'package:aves/sync/sync_controller.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -196,6 +197,8 @@ class _AvesAppState extends State<AvesApp> with WidgetsBindingObserver {
     _appSetup = _setup();
     // Inf Gallery: buscar actualizaciones en GitHub al abrir la app.
     Future.delayed(const Duration(seconds: 8), () => GiUpdates.instance.checkOnStartup(navigatorKey));
+    // Inf Gallery: conectar solo con la laptop vinculada al abrir la app.
+    Future.delayed(const Duration(seconds: 2), () => SyncController.instance.autoConnect(source: _mediaStoreSource));
     _subscriptions.add(_mediaStoreChangeChannel.receiveBroadcastStream().cast<String?>().listen(_mediaStoreSource.onStoreChanged));
     _subscriptions.add(_newIntentChannel.receiveBroadcastStream().cast<Map?>().listen(_onNewIntent));
     _subscriptions.add(_analysisCompletionChannel.receiveBroadcastStream().listen((_) => _onAnalysisCompletion()));
@@ -381,6 +384,7 @@ class _AvesAppState extends State<AvesApp> with WidgetsBindingObserver {
         availability.onResume();
         RecentlyAddedFilter.updateNow();
         _mediaStoreSource.checkForChanges();
+        unawaited(SyncController.instance.autoConnect(source: _mediaStoreSource));
       default:
         break;
     }

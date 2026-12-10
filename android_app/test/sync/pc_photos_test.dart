@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:aves/sync/gi_filters.dart';
 import 'package:aves/sync/pc_photos_page.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -99,6 +100,94 @@ void main() {
     await shutdown(t);
   });
 
+  testWidgets('filtros: fotos, videos, favoritos y fecha; visor a pantalla completa', (t) async {
+    GiPcFavorites.instance.resetForTest();
+    await boot(t);
+    t.view.padding = const FakeViewPadding(bottom: 120); // botones de Android
+    t.view.viewPadding = const FakeViewPadding(bottom: 120);
+    addTearDown(t.view.resetPadding);
+    addTearDown(t.view.resetViewPadding);
+    await waitUntil(t, () => find.byKey(const Key('pcThumb_playa.jpg')).evaluate().isNotEmpty);
+    expect(find.byKey(const Key('giFilterBar')), findsOneWidget);
+    // Solo videos
+    await t.ensureVisible(find.byKey(const Key('filterVideos')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('filterVideos')));
+    await t.pump();
+    expect(find.byKey(const Key('pcThumb_playa.jpg')), findsNothing);
+    expect(find.byKey(const Key('pcThumb_video.mp4')), findsOneWidget);
+    // Solo fotos
+    await t.ensureVisible(find.byKey(const Key('filterPhotos')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('filterPhotos')));
+    await t.pump();
+    expect(find.byKey(const Key('pcThumb_playa.jpg')), findsOneWidget);
+    expect(find.byKey(const Key('pcThumb_video.mp4')), findsNothing);
+    // Abrir: pantalla completa (sin barras); un toque las muestra
+    await t.tap(find.byKey(const Key('pcThumb_playa.jpg')));
+    await waitUntil(t, () => find.byKey(const Key('btnPcOriginal')).evaluate().isNotEmpty, max: 600);
+    final bar = t.widget<AnimatedOpacity>(find.ancestor(of: find.byKey(const Key('giFullscreenBar')), matching: find.byType(AnimatedOpacity)));
+    expect(bar.opacity, 0, reason: 'se abre a pantalla completa');
+    // "Original" queda por encima de los botones de Android
+    final screenH = t.view.physicalSize.height / t.view.devicePixelRatio;
+    final btnBottom = t.getBottomLeft(find.byKey(const Key('btnPcOriginal'))).dy;
+    expect(screenH - btnBottom, greaterThanOrEqualTo(120 / t.view.devicePixelRatio), reason: 'no queda tapado');
+    await t.tapAt(t.getCenter(find.byType(PageView)));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(t.widget<AnimatedOpacity>(find.ancestor(of: find.byKey(const Key('giFullscreenBar')), matching: find.byType(AnimatedOpacity))).opacity, 1);
+    // Marcar como favorita
+    await t.tap(find.byKey(const Key('btnPcFavorite')));
+    await t.pump();
+    expect(GiPcFavorites.instance.isFavorite(PcPhotoCacheTestIds.first(t)), isTrue);
+    await t.pageBack();
+    await t.pumpAndSettle(const Duration(milliseconds: 100));
+    // Favoritos (y todo tipo)
+    await t.ensureVisible(find.byKey(const Key('filterAll')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('filterAll')));
+    await t.pump();
+    expect(find.byKey(const Key('pcThumb_video.mp4')), findsOneWidget);
+    await t.ensureVisible(find.byKey(const Key('filterFavorites')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('filterFavorites')));
+    await t.pump();
+    expect(find.byKey(const Key('pcThumb_playa.jpg')), findsOneWidget);
+    expect(find.byKey(const Key('pcThumb_video.mp4')), findsNothing);
+    // Fecha: un mes sin fotos de la lista no aparece; junio 2023 sí
+    await t.ensureVisible(find.byKey(const Key('filterFavorites')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('filterFavorites')));
+    await t.pump();
+    await t.ensureVisible(find.byKey(const Key('filterDate')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('filterDate')));
+    await t.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(find.byKey(const Key('dateMonth_2023_6')), findsOneWidget);
+    expect(find.byKey(const Key('dateMonth_2023_1')), findsNothing);
+    await t.tap(find.byKey(const Key('dateMonth_2023_6')));
+    await t.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(find.text('Junio 2023'), findsWidgets);
+    expect(find.byKey(const Key('pcThumb_video.mp4')), findsOneWidget);
+    await t.ensureVisible(find.byKey(const Key('filterClear')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('filterClear')));
+    await t.pump();
+    expect(find.byKey(const Key('filterClear')), findsNothing);
+    await shutdown(t);
+  });
+
+  test('filtro: combina tipo, favoritos y fecha', () {
+    const f = GiFilter(kind: GiKind.video, favorites: true, year: 2023, month: 6);
+    expect(f.matches(isVideo: true, favorite: true, date: DateTime(2023, 6, 2)), isTrue);
+    expect(f.matches(isVideo: false, favorite: true, date: DateTime(2023, 6, 2)), isFalse);
+    expect(f.matches(isVideo: true, favorite: false, date: DateTime(2023, 6, 2)), isFalse);
+    expect(f.matches(isVideo: true, favorite: true, date: DateTime(2023, 7, 2)), isFalse);
+    expect(f.matches(isVideo: true, favorite: true, date: null), isFalse);
+    expect(const GiFilter(year: 2023).matches(isVideo: false, favorite: false, date: DateTime(2023, 12)), isTrue);
+    expect(f.copyWith(year: () => 2024).month, isNull, reason: 'cambiar de año quita el mes');
+    expect(GiFilter.none.isEmpty, isTrue);
+  });
+
   testWidgets('sin conexión: muestra lo guardado en caché y avisa', (t) async {
     // 1) Primera visita con la laptop encendida (llena la caché)
     await boot(t);
@@ -144,3 +233,13 @@ void main() {
   });
 }
 
+
+
+/// Id de la foto de la playa en la laptop (el único favorito del test).
+class PcPhotoCacheTestIds {
+  static String first(WidgetTester t) {
+    final ids = GiPcFavorites.instance;
+    // El id lo da la laptop; basta con que haya exactamente un favorito.
+    return ids.debugIds.single;
+  }
+}
