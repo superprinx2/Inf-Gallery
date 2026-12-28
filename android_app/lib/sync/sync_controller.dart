@@ -27,6 +27,8 @@ class SyncNative {
   /// Abre el instalador de Android con el APK descargado. Devuelve 'started' o 'needs_permission'.
   static Future<String?> installApk(String path) => _ch.invokeMethod<String>('installApk', {'path': path}).catchError((_) => null);
   static Future<String?> contentUriFor(String path) => _ch.invokeMethod<String>('contentUriFor', {'path': path}).catchError((_) => null);
+  /// Menú de Android para enviar un texto (WhatsApp, correo…).
+  static Future<void> shareText(String text, String title) => _ch.invokeMethod('shareText', {'text': text, 'title': title}).catchError((_) => null);
   static Future<String?> deviceName() => _ch.invokeMethod<String>('deviceName').catchError((_) => null);
 }
 

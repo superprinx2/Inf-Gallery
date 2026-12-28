@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:aves/sync/gi_share.dart';
 import 'package:aves/sync/google_phone_library.dart';
 import 'package:aves/sync/google_picker.dart';
 import 'package:aves/sync/google_picker_page.dart';
 import 'package:aves/sync/source_switcher.dart';
 import 'package:aves/sync/sync_controller.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gi_core/gi_core.dart';
 import 'package:image/image.dart' as img;
@@ -255,6 +257,37 @@ void main() {
     expect(find.text('¿Dónde quieres ver tus fotos?'), findsOneWidget);
     expect(find.descendant(of: find.byKey(const Key('pickSource_google')), matching: find.byIcon(Icons.check_circle_rounded)), findsOneWidget);
     await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('compartir la app: QR y enlace para celular y PC', (t) async {
+    String? copied;
+    final sent = <Object?>[];
+    final m = t.binding.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+      if (c.method == 'Clipboard.setData') copied = (c.arguments as Map)['text'] as String;
+      return null;
+    });
+    const ch = MethodChannel('galeria_infinite/sync_service');
+    m.setMockMethodCallHandler(ch, (c) async => c.method == 'shareText' ? (sent..add((c.arguments as Map)['text'])).isNotEmpty : null);
+    addTearDown(() {
+      m.setMockMethodCallHandler(SystemChannels.platform, null);
+      m.setMockMethodCallHandler(ch, null);
+    });
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => showGiShare(c), child: const Text('abrir'))))));
+    await t.tap(find.text('abrir'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('shareQrPhone')), findsOneWidget);
+    await t.tap(find.byKey(const Key('btnShareSend')));
+    await t.pump();
+    expect(sent.single, contains(ShareLinks.android));
+    await t.tap(find.byKey(const Key('sharePc')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('shareQrPc')), findsOneWidget);
+    await t.tap(find.byKey(const Key('btnShareCopy')));
+    await t.pumpAndSettle();
+    expect(copied, ShareLinks.pc);
+    expect(find.text('Enlace copiado'), findsOneWidget);
+    expect(find.byKey(const Key('giShareSheet')), findsNothing);
   });
 
   testWidgets('menú de ubicación en la barra superior', (t) async {

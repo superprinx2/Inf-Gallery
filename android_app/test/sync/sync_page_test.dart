@@ -219,6 +219,7 @@ void main() {
     await dismissSynced(t);
     expect(pc.paired, isNotNull);
     expect(find.text('Sincronizado con Laptop de prueba'), findsOneWidget);
+    expect(find.byKey(const Key('btnShareApp')), findsOneWidget);
     expect(find.text('Lista para empezar'), findsOneWidget);
 
     // Iniciar migración desde el celular

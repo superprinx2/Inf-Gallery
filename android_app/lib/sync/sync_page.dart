@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:aves/model/source/collection_source.dart';
 import 'package:aves/sync/gi_kit.dart';
+import 'package:aves/sync/gi_share.dart';
 import 'package:aves/sync/gi_style.dart' show GiIconBadge;
 import 'package:aves/sync/gi_updates.dart';
 import 'package:aves/sync/cleanup_page.dart';
@@ -212,7 +213,10 @@ class _GiSyncPageState extends State<GiSyncPage> {
       listenable: c,
       builder: (context, _) {
         return GiPage(child: Scaffold(
-          appBar: AppBar(title: const Text('Sincronizar con PC')),
+          appBar: AppBar(
+            title: const Text('Sincronizar con PC'),
+            actions: [IconButton(key: const Key('btnShareApp'), tooltip: 'Compartir la app', onPressed: () => showGiShare(context), icon: const Icon(Icons.ios_share_rounded))],
+          ),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [

@@ -12,3 +12,4 @@ export 'src/migration_engine.dart';
 export 'src/pairing.dart';
 export 'src/sync_protocol.dart';
 export 'src/updates.dart';
+export 'src/share_links.dart';

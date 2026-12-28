@@ -14,6 +14,7 @@ import 'package:aves/theme/icons.dart';
 import 'package:aves/theme/styles.dart';
 import 'package:aves/utils/android_file_utils.dart';
 import 'package:aves/utils/file_utils.dart';
+import 'package:aves/sync/gi_share.dart';
 import 'package:aves/sync/google_photos_page.dart';
 import 'package:aves/sync/pc_photos_page.dart';
 import 'package:aves/sync/sync_page.dart';
@@ -198,6 +199,7 @@ class _AppDrawerState extends State<AppDrawer> with WidgetsBindingObserver {
             leading: const Icon(Icons.sync_alt_rounded, color: Colors.white),
             title: const Text('Sincronizar con PC', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
             subtitle: const Text('Google Fotos y celular → laptop', style: TextStyle(color: Colors.white70)),
+            trailing: IconButton(key: const Key('drawer-gi-share'), tooltip: 'Compartir la app', onPressed: () => showGiShare(context), icon: const Icon(Icons.ios_share_rounded, color: Colors.white)),
             onTap: () {
               Navigator.maybeOf(context)?.pop();
               Navigator.maybeOf(context)?.push(

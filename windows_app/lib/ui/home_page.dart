@@ -14,6 +14,7 @@ import 'cleanup_page.dart';
 import 'cloud_page.dart';
 import 'gallery_page.dart';
 import 'settings_dialog.dart';
+import 'share_dialog.dart';
 import 'update_dialogs.dart';
 import '../services/update_controller.dart';
 import 'theme.dart';
@@ -168,6 +169,13 @@ class _TopBar extends StatelessWidget {
             ]),
           ),
           const SizedBox(width: 8),
+          IconButton(
+            key: const Key('btnShareApp'),
+            tooltip: 'Compartir la app',
+            iconSize: 24,
+            onPressed: () => showDialog<void>(context: context, builder: (_) => const ShareDialog()),
+            icon: const Icon(Icons.ios_share_rounded),
+          ),
           IconButton(
             key: const Key('btnSettings'),
             tooltip: 'Ajustes',

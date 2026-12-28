@@ -1,6 +1,8 @@
 import 'package:aves/sync/google_photos_page.dart';
 import 'package:aves/sync/pc_photos_page.dart';
 import 'package:aves/sync/gi_kit.dart';
+import 'package:aves/sync/sync_controller.dart';
+import 'package:aves/sync/sync_page.dart' show GiColors;
 import 'package:aves/sync/unified_page.dart';
 
 export 'package:aves/sync/unified_page.dart' show GiPhoneItem, GiSourcePrefs, GiUnifiedPage, openGiSources, showGiSourcePicker;
@@ -150,7 +152,20 @@ class _GiCollectionTitleState extends State<GiCollectionTitle> {
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               widget.title,
               if (s != null)
-                Text(describe(s), key: const Key('giCollectionSources'), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                ListenableBuilder(
+                  listenable: SyncController.instance,
+                  builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
+                    // Punto verde: la laptop está conectada ahora mismo.
+                    if (SyncController.instance.state == LinkState.connected) ...[
+                      Semantics(
+                        label: 'Laptop conectada',
+                        child: const Icon(Icons.laptop_windows_rounded, key: Key('giPcConnected'), size: 13, color: GiColors.green),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    Flexible(child: Text(describe(s), key: const Key('giCollectionSources'), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant))),
+                  ]),
+                ),
             ]),
           ),
           const Icon(Icons.expand_more_rounded, key: Key('giCollectionArrow')),

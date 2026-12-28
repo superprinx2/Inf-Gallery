@@ -42,6 +42,11 @@ class SyncServiceHandler(private val context: Context) : MethodChannel.MethodCal
                     context.stopService(Intent(context, SyncForegroundService::class.java))
                     result.success(true)
                 }
+                "shareText" -> {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, call.argument<String>("text"))
+                    context.startActivity(Intent.createChooser(send, call.argument<String>("title")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    result.success(true)
+                }
                 "isRunning" -> result.success(SyncForegroundService.running)
                 "wasStoppedByUser" -> result.success(SyncForegroundService.stopRequested)
                 "isIgnoringBatteryOptimizations" -> {
