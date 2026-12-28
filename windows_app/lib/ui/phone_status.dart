@@ -38,8 +38,8 @@ class _PhoneStatusState extends State<PhoneStatus> with SingleTickerProviderStat
     final subtitle = connected
         ? '${widget.device!.name}${widget.device!.model.isNotEmpty ? ' · ${widget.device!.model}' : ''}'
         : paired
-            ? 'Abre Inf Gallery en "${widget.device!.name}" y únete al mismo Wi-Fi'
-            : 'Escanea el código con la app Inf Gallery';
+            ? 'Abre la app en "${widget.device!.name}", en el mismo Wi-Fi'
+            : 'Escanea el código con la app';
 
     return Row(
       key: const Key('phoneStatus'),
@@ -78,7 +78,7 @@ class _PhoneStatusState extends State<PhoneStatus> with SingleTickerProviderStat
                   ),
                   const SizedBox(width: 10),
                   Flexible(
-                    child: Text(title, key: const Key('phoneStatusTitle'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: connected ? GiColors.green : Colors.white)),
+                    child: Text(title, key: const Key('phoneStatusTitle'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: connected ? GiColors.green : Colors.white)),
                   ),
                 ],
               ),
@@ -114,16 +114,16 @@ class _PhonePainter extends CustomPainter {
       }
     }
     // Cuerpo
-    canvas.drawRRect(body, Paint()..color = const Color(0xFF2A2440));
+    canvas.drawRRect(body, Paint()..color = const Color(0xFF29292E));
     canvas.drawRRect(
         body,
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.5
-          ..color = connected ? GiColors.green : const Color(0xFF4A4370));
+          ..color = connected ? GiColors.green : const Color(0xFF45454D));
     // Pantalla
     final screen = RRect.fromRectAndRadius(Rect.fromLTWH(12, 12, size.width - 24, size.height - 24), const Radius.circular(13));
-    final shader = (connected || paired ? GiColors.brandGradient : const LinearGradient(colors: [Color(0xFF3B3560), Color(0xFF2B2648)])).createShader(screen.outerRect);
+    final shader = (connected || paired ? GiColors.brandGradient : const LinearGradient(colors: [Color(0xFF3A3A41), Color(0xFF29292E)])).createShader(screen.outerRect);
     canvas.drawRRect(
         screen,
         Paint()
@@ -146,7 +146,7 @@ class _PhonePainter extends CustomPainter {
     // Check verde
     if (connected) {
       final center = Offset(size.width - 12, size.height - 16);
-      canvas.drawCircle(center, 15, Paint()..color = GiColors.bg);
+      canvas.drawCircle(center, 15, Paint()..color = GiColors.card);
       canvas.drawCircle(center, 12.5, Paint()..color = GiColors.green);
       final path = Path()
         ..moveTo(center.dx - 5.5, center.dy)

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:aves/model/source/collection_source.dart';
+import 'package:aves/sync/gi_kit.dart';
+import 'package:aves/sync/gi_style.dart' show GiIconBadge;
 import 'package:aves/sync/gi_updates.dart';
 import 'package:aves/sync/cleanup_page.dart';
 import 'package:aves/sync/google_photos_page.dart';
@@ -31,9 +33,9 @@ class GiColors {
 }
 
 /// Confirmación grande y clara de que el celular quedó sincronizado con la PC.
-Future<void> showSyncedDialog(BuildContext context, String pcName) => showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
+Future<void> showSyncedDialog(BuildContext context, String pcName) => giDialog<void>(
+      context,
+      (ctx) => AlertDialog(
         key: const Key('syncedDialog'),
         icon: Container(
           padding: const EdgeInsets.all(14),
@@ -41,8 +43,8 @@ Future<void> showSyncedDialog(BuildContext context, String pcName) => showDialog
           child: const Icon(Icons.check_rounded, color: Colors.white, size: 44),
         ),
         title: const Text('¡Sincronizado!'),
-        content: Text('Tu celular quedó conectado con $pcName.\n\nEn la laptop verás un check verde con la imagen de tu celular. '
-            'La conexión sigue activa aunque bloquees el celular.'),
+        content: Text('Conectado con $pcName. Puedes bloquear el celular.', textAlign: TextAlign.center),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [FilledButton(key: const Key('btnSyncedOk'), onPressed: () => Navigator.pop(ctx), child: const Text('¡Listo!'))],
       ),
     );
@@ -97,13 +99,13 @@ class _GiSyncPageState extends State<GiSyncPage> {
     _checkPermissions();
     _doneSub = c.localDone.listen((l) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      giToast(
+        context,
+        l.failed == 0 ? '${l.done} foto(s) ya están en tu PC y se liberaron del celular' : '${l.done} foto(s) pasadas; ${l.failed} con error (se reintentarán)',
         key: const Key('localDoneSnack'),
-        backgroundColor: l.failed == 0 ? GiColors.green : GiColors.amber,
-        content: Text(l.failed == 0
-            ? '✓ Sincronizado: ${l.done} foto(s) ya están en tu PC y se liberaron del celular'
-            : '${l.done} foto(s) pasadas; ${l.failed} con error (se reintentarán)'),
-      ));
+        ok: l.failed == 0,
+        error: l.failed > 0,
+      );
     });
   }
 
@@ -118,18 +120,18 @@ class _GiSyncPageState extends State<GiSyncPage> {
 
   void _snack(String msg, {bool error = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: error ? GiColors.red : null));
+    giToast(context, msg, error: error);
   }
 
   Future<void> _manual() async {
     final ctrl = TextEditingController();
-    final raw = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
+    final raw = await giDialog<String>(
+      context,
+      (ctx) => AlertDialog(
         key: const Key('manualDialog'),
         title: const Text('Escribir el código'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('En el programa de la laptop, debajo del QR, aparece un "Código manual" que empieza con GI:'),
+          const Text('Está debajo del QR, en la laptop. Empieza con GI:'),
           const SizedBox(height: 12),
           TextField(
             key: const Key('manualField'),
@@ -160,9 +162,9 @@ class _GiSyncPageState extends State<GiSyncPage> {
     final err = await c.pairWith(raw);
     if (err != null) {
       if (mounted) {
-        await showDialog<void>(
-          context: context,
-          builder: (ctx) => AlertDialog(
+        await giDialog<void>(
+          context,
+          (ctx) => AlertDialog(
             key: const Key('pairErrorDialog'),
             icon: const Icon(Icons.wifi_off_rounded, size: 40),
             title: const Text('No se pudo conectar'),
@@ -185,15 +187,14 @@ class _GiSyncPageState extends State<GiSyncPage> {
       return;
     }
     final total = entries.fold<int>(0, (s, e) => s + (e.sizeBytes ?? 0));
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
+    final ok = await giDialog<bool>(
+      context,
+      (ctx) => AlertDialog(
         key: const Key('confirmMoveDialog'),
         icon: const Icon(Icons.drive_file_move_rounded, size: 40),
         title: Text('¿Mover ${entries.length} archivos a la PC?'),
         content: Text(
-          'Se enviarán ${formatBytes(total)} a tu laptop. Cada foto se borrará del celular SOLO cuando la laptop confirme '
-          'que la recibió completa e idéntica (misma huella digital).',
+          '${formatBytes(total)}. Cada foto se borra del celular solo cuando la laptop confirma que la recibió completa e idéntica.',
         ),
         actions: [
           TextButton(key: const Key('btnCancelMove'), onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
@@ -210,15 +211,12 @@ class _GiSyncPageState extends State<GiSyncPage> {
     return ListenableBuilder(
       listenable: c,
       builder: (context, _) {
-        return Scaffold(
+        return GiPage(child: Scaffold(
           appBar: AppBar(title: const Text('Sincronizar con PC')),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
-              _Hero(controller: c),
-              const SizedBox(height: 16),
-              if (c.pairing == null) ...[const GiUpdateTile(), const SizedBox(height: 16)],
-              if (c.pairing == null) _UnpairedCard(onScan: _scan, onManual: _manual) else ...[
+              if (c.pairing == null) ...[_UnpairedCard(onScan: _scan, onManual: _manual), const SizedBox(height: 16), const GiUpdateTile()] else ...[
                 _LinkCard(controller: c, onScan: _scan),
                 if (!_batteryOk) ...[
                   const SizedBox(height: 12),
@@ -226,7 +224,7 @@ class _GiSyncPageState extends State<GiSyncPage> {
                     key: const Key('batteryBanner'),
                     icon: Icons.battery_alert_rounded,
                     color: GiColors.amber,
-                    text: 'Para que siga funcionando con el celular bloqueado, permite que Inf Gallery ignore el ahorro de batería.',
+                    text: 'Para seguir con el celular bloqueado',
                     action: 'Permitir',
                     onAction: () async {
                       await SyncNative.requestIgnoreBattery();
@@ -237,94 +235,66 @@ class _GiSyncPageState extends State<GiSyncPage> {
                 ],
                 const SizedBox(height: 16),
                 Card(
-                  child: ListTile(
-                    key: const Key('btnOpenPcPhotos'),
-                    leading: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(gradient: GiColors.gradient, borderRadius: BorderRadius.circular(12)),
-                      child: const Icon(Icons.photo_library_rounded, color: Colors.white),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(children: [
+                    _NavRow(
+                      key: const Key('btnOpenPcPhotos'),
+                      icon: Icons.photo_library_rounded,
+                      color: GiColors.violet,
+                      title: 'Fotos de mi PC',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        settings: const RouteSettings(name: GiPcPhotosPage.routeName),
+                        builder: (_) => GiPcPhotosPage(controller: c),
+                      )),
                     ),
-                    title: const Text('Ver las fotos de mi PC', style: TextStyle(fontWeight: FontWeight.w800)),
-                    subtitle: const Text('Desde el celular, como una galería. Lo que veas queda guardado para verlo sin conexión.'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      settings: const RouteSettings(name: GiPcPhotosPage.routeName),
-                      builder: (_) => GiPcPhotosPage(controller: c),
-                    )),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Card(
-                  child: ListTile(
-                    key: const Key('btnOpenGooglePhotos'),
-                    leading: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(color: GiColors.violet, borderRadius: BorderRadius.circular(12)),
-                      child: const Icon(Icons.cloud_rounded, color: Colors.white),
+                    _NavRow(
+                      key: const Key('btnOpenGooglePhotos'),
+                      icon: Icons.cloud_rounded,
+                      color: GiColors.orange,
+                      title: 'Mis fotos de Google',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        settings: const RouteSettings(name: GiGooglePhotosPage.routeName),
+                        builder: (_) => GiGooglePhotosPage(controller: c),
+                      )),
                     ),
-                    title: const Text('Mis fotos de Google', style: TextStyle(fontWeight: FontWeight.w800)),
-                    subtitle: const Text('Mira tus fotos de Google Fotos, elige cuáles pasar a la laptop o migra todo.'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      settings: const RouteSettings(name: GiGooglePhotosPage.routeName),
-                      builder: (_) => GiGooglePhotosPage(controller: c),
-                    )),
-                  ),
+                    _NavRow(
+                      key: const Key('btnOpenCleanup'),
+                      icon: Icons.auto_awesome_rounded,
+                      color: GiColors.cyan,
+                      title: 'Asistente de limpieza',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        settings: const RouteSettings(name: GiCleanupPage.routeName),
+                        builder: (_) => GiCleanupPage(controller: c),
+                      )),
+                    ),
+                  ]),
                 ),
                 const SizedBox(height: 16),
                 _CloudCard(controller: c, onError: (m) => _snack(m, error: true)),
-                const SizedBox(height: 12),
-                Card(
-                  child: ListTile(
-                    key: const Key('btnOpenCleanup'),
-                    leading: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(color: GiColors.cyan, borderRadius: BorderRadius.circular(12)),
-                      child: const Icon(Icons.auto_awesome_rounded, color: Colors.white),
-                    ),
-                    title: const Text('Asistente de limpieza', style: TextStyle(fontWeight: FontWeight.w800)),
-                    subtitle: const Text('Borra de Google Fotos lo que ya está guardado en la laptop y libera espacio.'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      settings: const RouteSettings(name: GiCleanupPage.routeName),
-                      builder: (_) => GiCleanupPage(controller: c),
-                    )),
-                  ),
-                ),
                 const SizedBox(height: 16),
                 _LocalCard(controller: c, onMove: _moveLocal, manageMediaOk: _manageMediaOk, onFixManageMedia: () async {
                   await SyncNative.requestManageMedia();
                   await Future<void>.delayed(const Duration(seconds: 2));
                   await _checkPermissions();
                 }),
-                const SizedBox(height: 20),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 12,
-                  runSpacing: 8,
-                  children: [
+                const SizedBox(height: 16),
+                Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(children: [
                     if (c.isActive)
-                      OutlinedButton.icon(
-                        key: const Key('btnStopSync'),
-                        onPressed: c.stop,
-                        icon: const Icon(Icons.stop_circle_outlined),
-                        label: const Text('Detener sincronización'),
-                      )
+                      GiRow(key: const Key('btnStopSync'), icon: Icons.stop_circle_outlined, title: 'Detener sincronización', onTap: c.stop)
                     else
-                      FilledButton.icon(
-                        key: const Key('btnStartSync'),
-                        onPressed: c.start,
-                        icon: const Icon(Icons.sync_rounded),
-                        label: const Text('Activar sincronización'),
-                      ),
-                    TextButton.icon(
+                      GiRow(key: const Key('btnStartSync'), icon: Icons.sync_rounded, title: 'Activar sincronización', onTap: c.start),
+                    GiRow(
                       key: const Key('btnForget'),
-                      onPressed: () async {
-                        final ok = await showDialog<bool>(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
+                      icon: Icons.link_off_rounded,
+                      title: 'Olvidar esta PC',
+                      onTap: () async {
+                        final ok = await giDialog<bool>(
+                          context,
+                          (ctx) => AlertDialog(
                             title: const Text('¿Olvidar esta PC?'),
-                            content: const Text('Tendrás que volver a escanear el código QR para conectarte.'),
+                            content: const Text('Tendrás que volver a escanear el código QR.'),
                             actions: [
                               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
                               FilledButton(key: const Key('btnConfirmForget'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Olvidar')),
@@ -333,49 +303,41 @@ class _GiSyncPageState extends State<GiSyncPage> {
                         );
                         if (ok == true) await c.forget();
                       },
-                      icon: const Icon(Icons.link_off_rounded),
-                      label: const Text('Olvidar esta PC'),
                     ),
-                  ],
+                  ]),
                 ),
                 const SizedBox(height: 16),
                 const GiUpdateTile(),
               ],
             ],
           ),
-        );
+        ));
       },
     );
   }
 }
 
-class _Hero extends StatelessWidget {
-  final SyncController controller;
-  const _Hero({required this.controller});
-
+/// Fila que lleva a otra pantalla.
+class _NavRow extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final VoidCallback onTap;
+  const _NavRow({super.key, required this.icon, required this.color, required this.title, required this.onTap});
   @override
-  Widget build(BuildContext context) {
-    final connected = controller.state == LinkState.connected;
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(gradient: GiColors.gradient, borderRadius: BorderRadius.circular(24)),
-      child: Row(
-        children: [
-          ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/galeria_infinite_logo.png', width: 56, height: 56)),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Inf Gallery', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
-              Text(
-                connected ? 'Tu celular y tu laptop están sincronizados' : 'Pasa tus fotos de Google Fotos y del celular a tu laptop',
-                style: const TextStyle(color: Colors.white),
-              ),
-            ]),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => GiPress(
+        scale: .985,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          child: Row(children: [
+            GiIconBadge(icon: icon, color: color),
+            const SizedBox(width: 14),
+            Expanded(child: Text(title, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600))),
+            Icon(Icons.chevron_right_rounded, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: .4)),
+          ]),
+        ),
+      );
 }
 
 class _UnpairedCard extends StatelessWidget {
@@ -392,28 +354,22 @@ class _UnpairedCard extends StatelessWidget {
           const SizedBox(height: 8),
           const _PhoneToLaptop(active: false),
           const SizedBox(height: 18),
-          const Text('Conecta con tu laptop', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+          const Text('Conecta con tu laptop', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
-          const Text(
-            '1. Abre el programa Inf Gallery en tu laptop.\n'
-            '2. Conecta ambos al mismo Wi-Fi.\n'
-            '3. Escanea el código QR que aparece en la pantalla.',
-            style: TextStyle(height: 1.5),
-          ),
-          const SizedBox(height: 18),
+          Text('Abre Inf Gallery en la laptop, en el mismo Wi-Fi, y escanea su código.', textAlign: TextAlign.center, style: giDim(context, 15)),
+          const SizedBox(height: 20),
           FilledButton.icon(
             key: const Key('btnScan'),
             onPressed: onScan,
             icon: const Icon(Icons.qr_code_scanner_rounded),
             label: const Text('Escanear código QR'),
-            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16)),
           ),
           const SizedBox(height: 6),
           TextButton.icon(
             key: const Key('btnManual'),
             onPressed: onManual,
             icon: const Icon(Icons.keyboard_rounded),
-            label: const Text('¿No funciona la cámara? Escribe el código'),
+            label: const Text('Escribir el código'),
           ),
         ]),
       ),
@@ -484,24 +440,21 @@ class _LinkCard extends StatelessWidget {
           Row(children: [
             Icon(icon, color: color, size: 28),
             const SizedBox(width: 10),
-            Expanded(child: Text(title, key: const Key('linkTitle'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: color))),
+            Expanded(child: Text(title, key: const Key('linkTitle'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: color))),
           ]),
           const SizedBox(height: 6),
-          Text(
-            c.state == LinkState.connected
-                ? (c.isActive ? 'Puedes bloquear el celular: la sincronización sigue activa hasta que la detengas.' : 'La sincronización está detenida.')
-                : (c.lastError ?? 'Asegúrate de que la laptop tenga el programa abierto y esté en el mismo Wi-Fi.'),
-            style: const TextStyle(height: 1.35),
-          ),
+          if (c.state != LinkState.connected && c.lastError != null)
+            Text(c.lastError!, style: giDim(context))
+          else if (c.state == LinkState.connected && !c.isActive)
+            Text('La sincronización está detenida.', style: giDim(context)),
           if (c.state == LinkState.needsRescan) ...[
             const SizedBox(height: 12),
-            const Text('La laptop ya no reconoce este celular (por ejemplo, se reinstaló el programa o se desvinculó). '
-                'Escanea otra vez el QR que aparece en el programa y listo.'),
+            Text('Escanea otra vez el QR del programa.', style: giDim(context)),
             const SizedBox(height: 12),
             FilledButton.icon(
               key: const Key('btnRescanBig'),
               onPressed: onScan,
-              style: FilledButton.styleFrom(backgroundColor: GiColors.red, padding: const EdgeInsets.symmetric(vertical: 14)),
+              style: FilledButton.styleFrom(backgroundColor: GiColors.red),
               icon: const Icon(Icons.qr_code_scanner_rounded),
               label: const Text('Escanear de nuevo'),
             ),
@@ -513,12 +466,12 @@ class _LinkCard extends StatelessWidget {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: GiColors.amber.withValues(alpha: .1), borderRadius: BorderRadius.circular(12)),
                 child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('¿No conecta? Revisa:', style: TextStyle(fontWeight: FontWeight.w800)),
+                  Text('¿No conecta? Revisa:', style: TextStyle(fontWeight: FontWeight.w700)),
                   SizedBox(height: 6),
-                  Text('1. El programa Inf Gallery está abierto en la laptop (o en la bandeja, junto al reloj).'),
-                  Text('2. El celular y la laptop están en la MISMA red Wi-Fi (no datos móviles).'),
-                  Text('3. En la laptop, si aparece el aviso del Firewall, pulsa "Permitir conexión del celular".'),
-                  Text('4. Algunas redes de invitados o de oficina bloquean la conexión entre equipos: prueba con la red de tu casa.'),
+                  Text('• El programa está abierto en la laptop.'),
+                  Text('• Los dos están en el mismo Wi-Fi (no datos móviles).'),
+                  Text('• En la laptop, pulsa "Permitir conexión del celular" si aparece.'),
+                  Text('• Algunas redes de invitados u oficina lo bloquean.'),
                 ]),
               ),
             ],
@@ -564,22 +517,18 @@ class _CloudCard extends StatelessWidget {
         padding: const EdgeInsets.all(18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(gradient: GiColors.gradient, borderRadius: BorderRadius.circular(12)),
-              child: const Icon(Icons.cloud_download_rounded, color: Colors.white),
-            ),
+            const GiIconBadge(icon: Icons.cloud_download_rounded, gradient: GiColors.gradient),
             const SizedBox(width: 12),
-            const Expanded(child: Text('Google Fotos → Laptop', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+            const Expanded(child: Text('Google Fotos → Laptop', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
           ]),
-          const SizedBox(height: 14),
+          const SizedBox(height: 20),
           Row(children: [
             SizedBox(
               width: 96,
               height: 96,
               child: Stack(fit: StackFit.expand, children: [
-                CircularProgressIndicator(value: ratio, strokeWidth: 10, backgroundColor: Colors.white12, color: p.state == EngineState.finished ? GiColors.green : GiColors.violet),
-                Center(child: Text('${(ratio * 100).toStringAsFixed(0)}%', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900))),
+                CircularProgressIndicator(value: ratio, strokeWidth: 8, strokeCap: StrokeCap.round, backgroundColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: .1), color: p.state == EngineState.finished ? GiColors.green : GiColors.violet),
+                Center(child: Text('${(ratio * 100).toStringAsFixed(0)}%', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
               ]),
             ),
             const SizedBox(width: 16),
@@ -587,8 +536,8 @@ class _CloudCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(stateText, key: const Key('cloudState'), style: const TextStyle(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 6),
-                Text('${p.migrated} fotos migradas · ${formatBytes(p.bytes)}'),
-                if (p.found > 0) Text('$pending pendientes'),
+                Text('${p.migrated} migradas · ${formatBytes(p.bytes)}', style: giDim(context)),
+                if (p.found > 0) Text('$pending pendientes', style: giDim(context)),
                 if (p.failed > 0) Text('${p.failed} con error (se reintentarán)', style: const TextStyle(color: GiColors.red)),
                 if (running && p.bytesPerSecond > 0) Text('${formatBytes(p.bytesPerSecond)}/s'),
               ]),
@@ -602,11 +551,11 @@ class _CloudCard extends StatelessWidget {
           ],
           const SizedBox(height: 12),
           if (connected && gState != 'loggedIn')
-            const _Banner(icon: Icons.login_rounded, color: GiColors.amber, text: 'En la laptop pulsa "Conectar Google Fotos" e inicia sesión con tu cuenta.'),
+            const _Banner(icon: Icons.login_rounded, color: GiColors.amber, text: 'En la laptop pulsa "Conectar Google Fotos".'),
           if (connected && !c.pcHasDestination)
-            const _Banner(icon: Icons.folder_off_rounded, color: GiColors.amber, text: 'En la laptop elige la carpeta donde se guardarán las fotos.'),
+            const _Banner(icon: Icons.folder_off_rounded, color: GiColors.amber, text: 'En la laptop elige la carpeta de tus fotos.'),
           if (connected && gState == 'loggedIn' && c.googleAccount != null)
-            Text('Cuenta: ${c.googleAccount}', style: const TextStyle(fontSize: 12)),
+            Text(c.googleAccount!, style: giDim(context, 12.5)),
           const SizedBox(height: 8),
           Row(children: [
             Expanded(
@@ -619,7 +568,7 @@ class _CloudCard extends StatelessWidget {
                               final e = await c.pauseCloud();
                               if (e != null) onError(e);
                             },
-                      style: FilledButton.styleFrom(backgroundColor: GiColors.amber),
+                      style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: .12), foregroundColor: Theme.of(context).colorScheme.onSurface),
                       icon: const Icon(Icons.pause_rounded),
                       label: const Text('Pausar'),
                     )
@@ -636,7 +585,6 @@ class _CloudCard extends StatelessWidget {
                               final e = await c.startCloud();
                               if (e != null) onError(e);
                             },
-                      style: FilledButton.styleFrom(backgroundColor: GiColors.green),
                       icon: const Icon(Icons.play_arrow_rounded),
                       label: Text(p.migrated > 0 ? 'Continuar migración' : 'Empezar migración'),
                     ),
@@ -645,11 +593,11 @@ class _CloudCard extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             switch (c.deleteMode) {
-              'permanent' => 'Modo: borrado permanente tras verificar cada foto',
-              'keep' => 'Modo: solo copiar (se conservan en Google Fotos)',
-              _ => 'Modo: enviar a la papelera tras verificar cada foto',
+              'permanent' => 'Se borran de Google para siempre tras verificar cada copia',
+              'keep' => 'Solo copiar: siguen en Google Fotos',
+              _ => 'Van a la papelera de Google tras verificar cada copia',
             },
-            style: const TextStyle(fontSize: 12),
+            style: giDim(context, 12.5),
             textAlign: TextAlign.center,
           ),
         ]),
@@ -675,16 +623,10 @@ class _LocalCard extends StatelessWidget {
         padding: const EdgeInsets.all(18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: GiColors.cyan, borderRadius: BorderRadius.circular(12)),
-              child: const Icon(Icons.phone_android_rounded, color: Colors.white),
-            ),
+            const GiIconBadge(icon: Icons.smartphone_rounded, color: GiColors.cyan),
             const SizedBox(width: 12),
-            const Expanded(child: Text('Este celular → Laptop', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+            const Expanded(child: Text('Este celular → Laptop', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
           ]),
-          const SizedBox(height: 10),
-          const Text('Mueve las fotos y videos guardados en el celular para liberar espacio.'),
           if (l.running || l.done > 0 || l.failed > 0) ...[
             const SizedBox(height: 12),
             Text('${l.done} de ${l.total} enviados${l.failed > 0 ? ' · ${l.failed} con error' : ''} · ${formatBytes(l.bytes)}', key: const Key('localProgress')),
@@ -700,7 +642,7 @@ class _LocalCard extends StatelessWidget {
             _Banner(
               icon: Icons.admin_panel_settings_rounded,
               color: GiColors.violet,
-              text: 'Permite "Administrar multimedia" para borrar sin pedir confirmación por cada foto.',
+              text: 'Borrar sin preguntar por cada foto',
               action: 'Permitir',
               onAction: onFixManageMedia,
             ),
@@ -710,8 +652,8 @@ class _LocalCard extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             value: c.autoMove,
             onChanged: (v) => c.setAutoMove(v),
-            title: const Text('Mover automáticamente las fotos nuevas'),
-            subtitle: const Text('Cada foto que tomes se pasará a la laptop y se liberará del celular'),
+            title: const Text('Mover solas las fotos nuevas', style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text('Se borran del celular al verificar la copia', style: giDim(context, 13)),
           ),
           const SizedBox(height: 4),
           if (l.running)
@@ -721,7 +663,7 @@ class _LocalCard extends StatelessWidget {
               key: const Key('btnMoveLocal'),
               onPressed: connected && c.pcHasDestination ? onMove : null,
               icon: const Icon(Icons.drive_file_move_rounded),
-              label: const Text('Mover fotos del celular a la PC'),
+              label: const Text('Mover fotos a la PC'),
             ),
         ]),
       ),
@@ -742,7 +684,7 @@ class _Banner extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(top: 6),
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(14), border: Border.all(color: color.withValues(alpha: .4))),
+      decoration: BoxDecoration(color: color.withValues(alpha: .13), borderRadius: BorderRadius.circular(14)),
       child: Row(children: [
         Icon(icon, color: color),
         const SizedBox(width: 10),

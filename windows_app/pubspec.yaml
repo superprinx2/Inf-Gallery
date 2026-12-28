@@ -1,7 +1,7 @@
 name: galeria_infinite_pc
 description: "Inf Gallery para PC: recibe y migra tus fotos de Google Fotos y del celular a tu laptop."
 publish_to: 'none'
-version: 1.8.4+23
+version: 1.8.9+24
 
 environment:
   sdk: ">=3.5.0 <4.0.0"
@@ -31,5 +31,18 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Figtree
+      fonts:
+        - asset: assets/fonts/figtree-400.ttf
+          weight: 400
+        - asset: assets/fonts/figtree-500.ttf
+          weight: 500
+        - asset: assets/fonts/figtree-600.ttf
+          weight: 600
+        - asset: assets/fonts/figtree-700.ttf
+          weight: 700
+        - asset: assets/fonts/figtree-800.ttf
+          weight: 800
   assets:
     - assets/

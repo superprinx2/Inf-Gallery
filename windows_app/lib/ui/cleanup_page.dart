@@ -15,9 +15,7 @@ class CleanupPage extends StatelessWidget {
   final bool embedded;
   const CleanupPage({super.key, required this.controller, this.embedded = false});
 
-  void _snack(BuildContext context, String m, {bool error = false}) => ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(m), backgroundColor: error ? GiColors.red : null, behavior: SnackBarBehavior.floating));
+  void _snack(BuildContext context, String m, {bool error = false}) => giToast(context, m, error: error);
 
   Future<void> _confirmClean(BuildContext context, {required bool permanent}) async {
     final c = controller;
@@ -67,40 +65,21 @@ class CleanupPage extends StatelessWidget {
               Row(children: [
                 IconButton(key: const Key('btnCleanupBack'), tooltip: 'Volver', onPressed: () => goBackFrom(context), icon: const Icon(Icons.arrow_back_rounded)),
                 const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(gradient: GiColors.brandGradient, borderRadius: BorderRadius.circular(14)),
-                  child: const Icon(Icons.auto_awesome_rounded, color: Colors.white),
-                ),
-                const SizedBox(width: 14),
                 const Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Asistente de limpieza', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
-                    Text('Libera espacio en Google Fotos borrando lo que ya está en tu laptop', style: TextStyle(color: GiColors.textDim)),
+                    Text('Asistente de limpieza', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+                    Text('Borra de Google lo que ya está en tu laptop. Nunca toca una foto sin copia verificada.', style: TextStyle(color: GiColors.textDim)),
                   ]),
                 ),
               ]),
               const SizedBox(height: 20),
               StepCard(
-                title: '¿Cómo trabaja?',
-                icon: Icons.psychology_rounded,
-                child: const Text(
-                  '1. Cuenta todas tus fotos: tu biblioteca de Google Fotos, su papelera y las que Inf Gallery ya pasó a tu laptop.\n'
-                  '2. Reconoce cuáles ya tienen copia en tu laptop (por el registro de la migración o por mismo nombre y tamaño exacto).\n'
-                  '3. Antes de borrar cada una, vuelve a comprobar que la copia de la laptop está completa.\n'
-                  '4. Tú eliges: moverlas a la papelera (recuperable 60 días) o eliminarlas definitivamente, '
-                  'incluidas las que ya estaban en la papelera. Nunca toca una foto sin copia.',
-                  style: TextStyle(color: GiColors.textDim, height: 1.5),
-                ),
-              ),
-              const SizedBox(height: 16),
-              StepCard(
-                title: 'Estado',
-                icon: Icons.insights_rounded,
+                title: 'Google Fotos',
+                icon: Icons.cloud_rounded,
                 done: pr.state == CleanupState.done,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Text(
-                    pr.message ?? 'Pulsa "Analizar" para ver cuánto espacio puedes liberar. Analizar no borra nada.',
+                    pr.message ?? 'Mira cuánto espacio puedes liberar. Analizar no borra nada.',
                     key: const Key('cleanupMessage'),
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: pr.state == CleanupState.error ? GiColors.red : Colors.white),
                   ),
@@ -112,7 +91,7 @@ class CleanupPage extends StatelessWidget {
                         child: Text('${pr.onLaptop} de ${pr.total} fotos ya están a salvo en tu laptop',
                             key: const Key('cleanupSafeLine'), style: const TextStyle(fontWeight: FontWeight.w700)),
                       ),
-                      Text('${(100 * pr.onLaptop / pr.total).floor()} %', style: const TextStyle(fontWeight: FontWeight.w900, color: GiColors.green)),
+                      Text('${(100 * pr.onLaptop / pr.total).floor()} %', style: const TextStyle(fontWeight: FontWeight.w700, color: GiColors.green)),
                     ]),
                     const SizedBox(height: 6),
                     ClipRRect(
@@ -121,19 +100,20 @@ class CleanupPage extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 14),
-                  Wrap(spacing: 10, runSpacing: 10, children: [
-                    _Pill(key: const Key('pillTotal'), icon: Icons.photo_library_rounded, label: 'Total de tus fotos', value: '${pr.total}', color: GiColors.violet),
-                    _Pill(key: const Key('pillOnLaptop'), icon: Icons.laptop_rounded, label: 'Ya en tu laptop', value: '${pr.onLaptop}', color: GiColors.cyan),
-                    _Pill(key: const Key('pillMissing'), icon: Icons.cloud_download_rounded, label: 'Faltan bajar', value: '${pr.missing}', color: pr.missing > 0 ? GiColors.amber : GiColors.textDim),
-                    _Pill(key: const Key('pillInGoogle'), icon: Icons.cloud_rounded, label: 'En Google con copia', value: '${pr.matched} · ${SystemInfo.formatBytes(pr.matchedBytes)}', color: GiColors.green),
-                    _Pill(key: const Key('pillTrash'), icon: Icons.delete_rounded, label: 'En la papelera con copia', value: '${pr.trashMatched} · ${SystemInfo.formatBytes(pr.trashBytes)}', color: GiColors.pink),
-                    _Pill(icon: Icons.delete_sweep_rounded, label: 'Liberadas', value: '${pr.deleted}', color: GiColors.pink),
-                    if (pr.failed > 0) _Pill(icon: Icons.error_rounded, label: 'Con problemas', value: '${pr.failed}', color: GiColors.red),
+                  if (pr.state != CleanupState.idle) Wrap(spacing: 10, runSpacing: 10, children: [
+                    GiStat(key: const Key('pillTotal'), label: 'Total de tus fotos', value: '${pr.total}'),
+                    GiStat(key: const Key('pillOnLaptop'), label: 'Ya en tu laptop', value: '${pr.onLaptop}'),
+                    GiStat(key: const Key('pillMissing'), label: 'Faltan bajar', value: '${pr.missing}', color: pr.missing > 0 ? GiColors.amber : null),
+                    GiStat(key: const Key('pillInGoogle'), label: 'En Google con copia', value: '${pr.matched} · ${SystemInfo.formatBytes(pr.matchedBytes)}', color: GiColors.green),
+                    GiStat(key: const Key('pillTrash'), label: 'En la papelera con copia', value: '${pr.trashMatched} · ${SystemInfo.formatBytes(pr.trashBytes)}'),
+                    GiStat(label: 'Liberadas', value: '${pr.deleted}'),
+                    if (pr.failed > 0) GiStat(label: 'Con problemas', value: '${pr.failed}', color: GiColors.red),
                   ]),
                   const SizedBox(height: 16),
                   Wrap(spacing: 12, runSpacing: 10, children: [
                     FilledButton.icon(
                       key: const Key('btnCleanupScan'),
+                      style: pr.state == CleanupState.idle ? null : FilledButton.styleFrom(backgroundColor: GiColors.tile),
                       onPressed: busy
                           ? null
                           : () async {
@@ -147,7 +127,6 @@ class CleanupPage extends StatelessWidget {
                       FilledButton.icon(
                         key: const Key('btnCleanupClean'),
                         onPressed: busy ? null : () => _confirmClean(context, permanent: false),
-                        style: FilledButton.styleFrom(backgroundColor: GiColors.green),
                         icon: const Icon(Icons.delete_outline_rounded),
                         label: Text('Mover a la papelera (${pr.matched})'),
                       ),
@@ -171,7 +150,6 @@ class CleanupPage extends StatelessWidget {
                             HomeTabs.maybeOf(context)?.go(HomeTabs.home);
                           }
                         },
-                        style: FilledButton.styleFrom(backgroundColor: GiColors.violet, foregroundColor: Colors.white),
                         icon: const Icon(Icons.cloud_download_rounded),
                         label: Text(pr.missing > 0 ? 'Continuar la migración (faltan ${pr.missing})' : 'Continuar la migración'),
                       ),
@@ -186,7 +164,7 @@ class CleanupPage extends StatelessWidget {
               if (c.cleanupMatches.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 StepCard(
-                  title: 'Fotos con copia en tu laptop que se pueden borrar de Google',
+                  title: 'Se pueden borrar de Google',
                   icon: Icons.list_alt_rounded,
                   child: Column(children: [
                     for (final m in c.cleanupMatches.take(40))
@@ -224,25 +202,6 @@ class CleanupPage extends StatelessWidget {
   }
 }
 
-class _Pill extends StatelessWidget {
-  final IconData icon;
-  final String label, value;
-  final Color color;
-  const _Pill({super.key, required this.icon, required this.label, required this.value, required this.color});
-  @override
-  Widget build(BuildContext context) => Container(
-        width: 160,
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: color.withValues(alpha: .1), borderRadius: BorderRadius.circular(14), border: Border.all(color: color.withValues(alpha: .35))),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [Icon(icon, size: 15, color: color), const SizedBox(width: 6), Flexible(child: Text(label, style: const TextStyle(color: GiColors.textDim, fontSize: 12)))]),
-          const SizedBox(height: 4),
-          Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-        ]),
-      );
-}
-
-
 /// Liberar Google Drive: solo lo que ya tiene copia completa en la laptop.
 class _DriveCleanCard extends StatelessWidget {
   final AppController controller;
@@ -275,7 +234,7 @@ class _DriveCleanCard extends StatelessWidget {
     if (ok != true) return;
     final err = await c.cleanDrive(permanent: permanent);
     if (err != null && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+      giToast(context, err, error: true);
     }
   }
 
@@ -290,13 +249,10 @@ class _DriveCleanCard extends StatelessWidget {
       title: 'Google Drive',
       icon: Icons.add_to_drive_rounded,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('Imágenes y videos de tu Drive que ya están copiados en tu laptop. Antes de borrar cada uno se comprueba que la copia esté completa.',
-            style: TextStyle(color: GiColors.textDim)),
-        const SizedBox(height: 12),
         Wrap(spacing: 10, runSpacing: 10, children: [
-          _Pill(key: const Key('pillDriveCopied'), icon: Icons.laptop_rounded, label: 'En Drive con copia', value: '${copied.length} · ${SystemInfo.formatBytes(copiedBytes)}', color: GiColors.green),
-          _Pill(key: const Key('pillDriveTrash'), icon: Icons.delete_rounded, label: 'En la papelera de Drive', value: '${inTrash.length} · ${SystemInfo.formatBytes(trashBytes)}', color: GiColors.pink),
-          _Pill(key: const Key('pillDriveDeleted'), icon: Icons.cloud_done_rounded, label: 'Liberados de Drive', value: '${c.driveDeletedCount}', color: GiColors.cyan),
+          GiStat(key: const Key('pillDriveCopied'), label: 'En Drive con copia', value: '${copied.length} · ${SystemInfo.formatBytes(copiedBytes)}', color: GiColors.green),
+          GiStat(key: const Key('pillDriveTrash'), label: 'En la papelera de Drive', value: '${inTrash.length} · ${SystemInfo.formatBytes(trashBytes)}'),
+          GiStat(key: const Key('pillDriveDeleted'), label: 'Liberados de Drive', value: '${c.driveDeletedCount}'),
         ]),
         if (c.driveCleanMessage != null) ...[
           const SizedBox(height: 10),
@@ -316,14 +272,14 @@ class _DriveCleanCard extends StatelessWidget {
             key: const Key('btnDriveTrash'),
             onPressed: busy || copied.isEmpty ? null : () => _confirm(context, permanent: false),
             icon: const Icon(Icons.delete_outline_rounded),
-            label: Text('Mover a la papelera de Drive (${copied.length})'),
+            label: Text('Mover a la papelera (${copied.length})'),
           ),
           FilledButton.icon(
             key: const Key('btnDrivePermanent'),
             style: FilledButton.styleFrom(backgroundColor: GiColors.red),
             onPressed: busy || copied.length + inTrash.length == 0 ? null : () => _confirm(context, permanent: true),
             icon: const Icon(Icons.delete_forever_rounded),
-            label: Text('Eliminar definitivamente de Drive (${copied.length + inTrash.length})'),
+            label: Text('Eliminar definitivamente (${copied.length + inTrash.length})'),
           ),
         ]),
       ]),

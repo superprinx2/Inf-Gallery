@@ -89,8 +89,7 @@ class _CloudPageState extends State<GooglePhotosPage> {
     await _loadMore();
   }
 
-  void _snack(String m, {bool error = false}) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m), backgroundColor: error ? GiColors.red : null, behavior: SnackBarBehavior.floating));
+  void _snack(String m, {bool error = false}) => giToast(context, m, error: error);
 
   Future<void> _migrateSelected() async {
     final err = await c.migrateSelected(_selected.toList());
@@ -127,17 +126,11 @@ class _CloudPageState extends State<GooglePhotosPage> {
             child: Row(children: [
               IconButton(key: const Key('btnCloudBack'), tooltip: 'Volver', onPressed: () => goBackFrom(context), icon: const Icon(Icons.arrow_back_rounded)),
               const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(gradient: GiColors.brandGradient, borderRadius: BorderRadius.circular(12)),
-                child: const Icon(Icons.cloud_rounded, color: Colors.white),
-              ),
-              const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Mis fotos de Google', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                  const Text('Mis fotos de Google', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                   Text(
-                    _items.isEmpty ? (c.googleAccount ?? 'Google Fotos') : '${_items.length} cargadas · $done ya en la laptop ✓${_end ? '' : ' · desplázate para cargar más'}',
+                    _items.isEmpty ? (c.googleAccount ?? 'Google Fotos') : '${_items.length} cargadas · $done ya en la laptop',
                     key: const Key('cloudCount'),
                     style: const TextStyle(color: GiColors.textDim),
                   ),
@@ -149,7 +142,6 @@ class _CloudPageState extends State<GooglePhotosPage> {
                 FilledButton.icon(
                   key: const Key('btnMigrateSelected'),
                   onPressed: running ? null : _migrateSelected,
-                  style: FilledButton.styleFrom(backgroundColor: GiColors.green),
                   icon: const Icon(Icons.download_rounded),
                   label: Text('Migrar seleccionadas (${_selected.length})'),
                 ),
@@ -158,13 +150,12 @@ class _CloudPageState extends State<GooglePhotosPage> {
                   key: const Key('btnCloudSelectAll'),
                   onPressed: _items.isEmpty ? null : () => setState(() => _selected.addAll(_items.where((e) => e['done'] != true).map((e) => e['id'] as String))),
                   icon: const Icon(Icons.select_all_rounded),
-                  label: const Text('Seleccionar todo lo cargado'),
+                  label: const Text('Elegir todas'),
                 ),
                 const SizedBox(width: 8),
                 FilledButton.icon(
                   key: const Key('btnCloudMigrateAll'),
                   onPressed: running ? null : _migrateAll,
-                  style: FilledButton.styleFrom(backgroundColor: GiColors.green),
                   icon: const Icon(Icons.cloud_download_rounded),
                   label: const Text('Migrar todo'),
                 ),
@@ -178,7 +169,7 @@ class _CloudPageState extends State<GooglePhotosPage> {
               key: const Key('cloudProgress'),
               margin: const EdgeInsets.fromLTRB(24, 0, 24, 8),
               padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: GiColors.card, borderRadius: BorderRadius.circular(12), border: Border.all(color: GiColors.cyan.withValues(alpha: .4))),
+              decoration: BoxDecoration(color: GiColors.card, borderRadius: BorderRadius.circular(14)),
               child: Row(children: [
                 Icon(running ? Icons.sync_rounded : Icons.check_circle_rounded, color: running ? GiColors.cyan : GiColors.green),
                 const SizedBox(width: 10),
@@ -195,29 +186,26 @@ class _CloudPageState extends State<GooglePhotosPage> {
 
   Widget _body() {
     if (c.googleState != GoogleConnState.loggedIn) {
-      return Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.login_rounded, size: 60, color: GiColors.textDim),
-          const SizedBox(height: 12),
-          const Text('Conecta Google Fotos e inicia sesión para ver tus fotos.', key: Key('cloudNeedsLogin'), style: TextStyle(color: GiColors.textDim, fontSize: 15)),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            key: const Key('btnCloudConnect'),
-            onPressed: () async {
-              await c.connectGoogle();
-              if (c.googleState == GoogleConnState.loggedIn) await _reload();
-            },
-            icon: const Icon(Icons.open_in_browser_rounded),
-            label: const Text('Conectar Google Fotos'),
-          ),
-        ]),
+      return GiEmpty(
+        icon: Icons.cloud_rounded,
+        title: 'Conecta Google Fotos e inicia sesión',
+        titleKey: const Key('cloudNeedsLogin'),
+        action: FilledButton.icon(
+          key: const Key('btnCloudConnect'),
+          onPressed: () async {
+            await c.connectGoogle();
+            if (c.googleState == GoogleConnState.loggedIn) await _reload();
+          },
+          icon: const Icon(Icons.open_in_browser_rounded),
+          label: const Text('Conectar Google Fotos'),
+        ),
       );
     }
-    if (_items.isEmpty && _loading) return const Center(child: CircularProgressIndicator());
+    if (_items.isEmpty && _loading) return const GiGridSkeleton(side: 170);
     if (_items.isEmpty && _error != null) {
-      return Center(child: Text('No se pudo cargar Google Fotos: $_error', key: const Key('cloudError'), style: const TextStyle(color: GiColors.red)));
+      return GiEmpty(icon: Icons.cloud_off_rounded, title: 'No se pudo cargar Google Fotos', detail: _error, titleKey: const Key('cloudError'), action: OutlinedButton(onPressed: _reload, child: const Text('Reintentar')));
     }
-    if (_items.isEmpty) return const Center(child: Text('No hay fotos en Google Fotos.', key: Key('cloudEmpty'), style: TextStyle(color: GiColors.textDim)));
+    if (_items.isEmpty) return const GiEmpty(icon: Icons.cloud_done_rounded, title: 'No quedan fotos en Google Fotos', titleKey: Key('cloudEmpty'));
     final groups = <String, List<int>>{};
     for (var i = 0; i < _items.length; i++) {
       final t = (_items[i]['taken'] as num?)?.toInt();
@@ -232,7 +220,7 @@ class _CloudPageState extends State<GooglePhotosPage> {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-                child: Text(g.key, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                child: Text(g.key, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               ),
             ),
             SliverPadding(
@@ -305,17 +293,16 @@ class _CloudTileState extends State<_CloudTile> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return GiPress(
       onTap: widget.onTap,
-      child: MouseRegion(
-        cursor: widget.onTap == null ? SystemMouseCursors.basic : SystemMouseCursors.click,
+      hover: 1.03,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: Stack(fit: StackFit.expand, children: [
             if (_bytes != null)
-              Image.memory(_bytes!, fit: BoxFit.cover, gaplessPlayback: true)
+              Image.memory(_bytes!, fit: BoxFit.cover, gaplessPlayback: true, frameBuilder: giFadeIn)
             else
-              Container(color: GiColors.card, child: Icon(widget.video ? Icons.movie_rounded : (_failed ? Icons.image_rounded : Icons.hourglass_top_rounded), color: GiColors.textDim)),
+              Container(color: GiColors.card, child: _failed ? Icon(widget.video ? Icons.movie_rounded : Icons.image_rounded, color: GiColors.textDim) : null),
             if (widget.selected) Container(color: GiColors.violet.withValues(alpha: 0.35)),
             if (widget.video) const Positioned(left: 6, bottom: 6, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 22)),
             Positioned(
@@ -332,7 +319,6 @@ class _CloudTileState extends State<_CloudTile> {
             ),
           ]),
         ),
-      ),
     );
   }
 }

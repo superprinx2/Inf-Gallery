@@ -7,6 +7,7 @@ import 'package:aves/model/source/collection_lens.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'gi_filters.dart';
+import 'gi_kit.dart';
 
 /// Los filtros básicos de Inf Gallery aplicados a la galería del celular
 /// (por dentro usa los filtros de la galería: tipo, favoritos y fecha).
@@ -51,24 +52,20 @@ class GiPhoneFilters {
   static Future<void> show(BuildContext context, CollectionLens collection) async {
     var value = fromFilters(collection.filters);
     final dates = collection.source.visibleEntries.map((e) => e.bestDate).toList();
-    final r = await showModalBottomSheet<GiFilter>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Filtrar', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
-              GiFilterBar(value: value, dates: dates, onChanged: (f) => set(() => value = f)),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: FilledButton(key: const Key('btnApplyGiFilters'), onPressed: () => Navigator.pop(ctx, value), child: const Text('Aplicar')),
-              ),
-            ]),
-          ),
+    final r = await giSheet<GiFilter>(
+      context,
+      title: 'Filtrar',
+      children: (_) => [
+        StatefulBuilder(
+          builder: (ctx, set) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            GiFilterBar(value: value, dates: dates, onChanged: (f) => set(() => value = f)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
+              child: FilledButton(key: const Key('btnApplyGiFilters'), onPressed: () => Navigator.pop(ctx, value), child: const Text('Aplicar')),
+            ),
+          ]),
         ),
-      ),
+      ],
     );
     if (r != null) apply(collection, r);
   }

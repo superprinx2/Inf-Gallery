@@ -115,9 +115,10 @@ class _GalleryPageState extends State<GalleryPage> {
 
   void _open(List<LibraryItem> list, int index) {
     Navigator.of(context).push(PageRouteBuilder(
-      opaque: true,
+      transitionDuration: const Duration(milliseconds: 260),
+      reverseTransitionDuration: const Duration(milliseconds: 200),
       pageBuilder: (_, __, ___) => PhotoViewerPage(items: list, index: index, controller: widget.controller, launcher: widget.launcher),
-      transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
+      transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: CurvedAnimation(parent: a, curve: Curves.easeOut), child: child),
     ));
   }
 
@@ -149,7 +150,7 @@ class _GalleryPageState extends State<GalleryPage> {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(_album == null ? 'Mis fotos' : _album!.replaceAll('/', ' / '),
-                        key: const Key('galleryTitle'), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                        key: const Key('galleryTitle'), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                     Text(
                       root == null ? 'Sin carpeta' : '${visible.length} fotos y videos · ${SystemInfo.formatBytes(visible.fold<int>(0, (s, e) => s + e.size))}',
                       key: const Key('galleryCount'),
@@ -166,24 +167,20 @@ class _GalleryPageState extends State<GalleryPage> {
                       decoration: InputDecoration(
                         isDense: true,
                         prefixIcon: const Icon(Icons.search_rounded),
-                        hintText: 'Buscar por nombre, carpeta o cámara',
+                        hintText: 'Buscar',
                         filled: true,
                         fillColor: GiColors.card,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none),
                       ),
                     ),
                   ),
                   const SizedBox(width: 12),
                   if (_album == null)
-                    SegmentedButton<int>(
-                      key: const Key('galleryTabs'),
-                      segments: const [
-                        ButtonSegment(value: 0, icon: Icon(Icons.photo_library_rounded), label: Text('Fotos')),
-                        ButtonSegment(value: 1, icon: Icon(Icons.collections_bookmark_rounded), label: Text('Álbumes')),
-                      ],
-                      selected: {_tab},
-                      onSelectionChanged: (s) => setState(() => _tab = s.first),
-                    ),
+                    Row(key: const Key('galleryTabs'), mainAxisSize: MainAxisSize.min, children: [
+                      GiPill(label: 'Fotos', icon: Icons.photo_library_rounded, selected: _tab == 0, onTap: () => setState(() => _tab = 0)),
+                      const SizedBox(width: 6),
+                      GiPill(label: 'Álbumes', icon: Icons.collections_bookmark_rounded, selected: _tab == 1, onTap: () => setState(() => _tab = 1)),
+                    ]),
                   const SizedBox(width: 8),
                   IconButton(key: const Key('btnGalleryRefresh'), tooltip: 'Actualizar', onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh_rounded)),
                   IconButton(
@@ -208,14 +205,7 @@ class _GalleryPageState extends State<GalleryPage> {
     final cams = _cameras;
     Widget chip(String key, String label, IconData icon, bool sel, VoidCallback onTap) => Padding(
           padding: const EdgeInsets.only(right: 8),
-          child: FilterChip(
-            key: Key(key),
-            avatar: Icon(icon, size: 16),
-            label: Text(label),
-            selected: sel,
-            showCheckmark: false,
-            onSelected: (_) => onTap(),
-          ),
+          child: Center(child: GiPill(key: Key(key), label: label, icon: icon, selected: sel, onTap: onTap)),
         );
     return SizedBox(
       height: 46,
@@ -235,11 +225,7 @@ class _GalleryPageState extends State<GalleryPage> {
                 const PopupMenuItem(value: '', child: Text('Todas las cámaras')),
                 for (final c in cams) PopupMenuItem(key: Key('camera_$c'), value: c, child: Text(c)),
               ],
-              child: Chip(
-                avatar: const Icon(Icons.photo_camera_rounded, size: 16),
-                label: Text(_camera ?? 'Cámara'),
-                backgroundColor: _camera != null ? GiColors.violet.withValues(alpha: .35) : null,
-              ),
+              child: Center(child: GiPill(label: _camera ?? 'Cámara', icon: Icons.photo_camera_rounded, selected: _camera != null)),
             ),
           ),
       ]),
@@ -248,12 +234,12 @@ class _GalleryPageState extends State<GalleryPage> {
 
   Widget _body(String? root, List<LibraryItem> visible) {
     if (root == null) {
-      return const _Empty(icon: Icons.folder_off_rounded, text: 'Primero elige la carpeta donde se guardan tus fotos (Paso 2).');
+      return GiEmpty(icon: Icons.folder_off_rounded, title: 'Elige la carpeta de tus fotos', titleKey: const Key('galleryEmpty'), action: FilledButton(onPressed: () => goBackFrom(context), child: const Text('Ir a Inicio')));
     }
-    if (_loading && _all.isEmpty) return const Center(child: CircularProgressIndicator());
-    if (_all.isEmpty) return const _Empty(icon: Icons.photo_library_outlined, text: 'Todavía no hay fotos en tu carpeta.\nCuando migres Google Fotos o pases fotos del celular, aparecerán aquí.');
+    if (_loading && _all.isEmpty) return const GiGridSkeleton();
+    if (_all.isEmpty) return const GiEmpty(icon: Icons.photo_library_outlined, title: 'Todavía no hay fotos', titleKey: Key('galleryEmpty'), detail: 'Aparecerán aquí al traerlas de Google o del celular.');
     if (_tab == 1 && _album == null && _query.isEmpty) return _albums();
-    if (visible.isEmpty) return const _Empty(icon: Icons.search_off_rounded, text: 'No hay fotos que coincidan con la búsqueda.');
+    if (visible.isEmpty) return const GiEmpty(icon: Icons.search_off_rounded, title: 'No hay fotos que coincidan', titleKey: Key('galleryEmpty'));
     return _timeline(visible);
   }
 
@@ -271,7 +257,7 @@ class _GalleryPageState extends State<GalleryPage> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(24, 18, 24, 8),
                 child: Row(children: [
-                  Text(g.key, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                  Text(g.key, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
                   const SizedBox(width: 10),
                   Text('${g.value.length}', style: const TextStyle(color: GiColors.textDim)),
                 ]),
@@ -313,14 +299,14 @@ class _GalleryPageState extends State<GalleryPage> {
         final f = folders[i];
         final items = byFolder[f]!;
         final cover = items.firstWhere((e) => e.kind == MediaKind.image, orElse: () => items.first);
-        return InkWell(
+        return GiPress(
           key: Key('album_${f.isEmpty ? 'raiz' : f}'),
-          borderRadius: BorderRadius.circular(18),
+          hover: 1.02,
           onTap: () => setState(() => _album = f),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(14),
                 child: _Thumb(item: cover, controller: widget.controller),
               ),
             ),
@@ -334,54 +320,25 @@ class _GalleryPageState extends State<GalleryPage> {
   }
 }
 
-class _Empty extends StatelessWidget {
-  final IconData icon;
-  final String text;
-  const _Empty({required this.icon, required this.text});
-  @override
-  Widget build(BuildContext context) => Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 64, color: GiColors.textDim),
-          const SizedBox(height: 12),
-          Text(text, key: const Key('galleryEmpty'), textAlign: TextAlign.center, style: const TextStyle(color: GiColors.textDim, fontSize: 15)),
-        ]),
-      );
-}
-
-class _Tile extends StatefulWidget {
+class _Tile extends StatelessWidget {
   final LibraryItem item;
   final AppController controller;
   final VoidCallback onTap;
   const _Tile({super.key, required this.item, required this.controller, required this.onTap});
-  @override
-  State<_Tile> createState() => _TileState();
-}
 
-class _TileState extends State<_Tile> {
-  bool _hover = false;
   @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: _hover ? 1.03 : 1,
-          duration: const Duration(milliseconds: 120),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: Stack(fit: StackFit.expand, children: [
-              _Thumb(item: widget.item, controller: widget.controller),
-              if (widget.item.kind == MediaKind.video)
-                const Positioned(right: 6, bottom: 6, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 28, shadows: [Shadow(blurRadius: 8)])),
-            ]),
-          ),
+  Widget build(BuildContext context) => GiPress(
+        hover: 1.03,
+        onTap: onTap,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Stack(fit: StackFit.expand, children: [
+            Hero(tag: 'foto_${item.id}', child: _Thumb(item: item, controller: controller)),
+            if (item.kind == MediaKind.video)
+              const Positioned(right: 6, bottom: 6, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 28, shadows: [Shadow(blurRadius: 8)])),
+          ]),
         ),
-      ),
-    );
-  }
+      );
 }
 
 /// Miniatura generada (y guardada) por el programa.
@@ -394,6 +351,9 @@ class _Thumb extends StatefulWidget {
 }
 
 class _ThumbState extends State<_Thumb> {
+  /// Miniaturas ya vistas: el visor las muestra mientras carga la foto grande.
+  static final Map<String, File> known = {};
+
   File? _file;
   bool _none = false;
 
@@ -410,6 +370,7 @@ class _ThumbState extends State<_Thumb> {
       return;
     }
     final t = await widget.controller.thumbnails?.thumbnailFor(src);
+    if (t != null) known[widget.item.id] = t;
     if (!mounted) return;
     setState(() {
       _file = t;
@@ -420,9 +381,10 @@ class _ThumbState extends State<_Thumb> {
   @override
   Widget build(BuildContext context) {
     if (_file != null) {
-      return Image.file(_file!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => _placeholder(Icons.broken_image_rounded));
+      return Image.file(_file!, fit: BoxFit.cover, gaplessPlayback: true, frameBuilder: giFadeIn, errorBuilder: (_, __, ___) => _placeholder(Icons.broken_image_rounded));
     }
-    return _placeholder(widget.item.kind == MediaKind.video ? Icons.movie_rounded : (_none ? Icons.image_rounded : Icons.hourglass_top_rounded));
+    if (!_none && widget.item.kind == MediaKind.image) return const ColoredBox(color: GiColors.card);
+    return _placeholder(widget.item.kind == MediaKind.video ? Icons.movie_rounded : Icons.image_rounded);
   }
 
   Widget _placeholder(IconData icon) => Container(
@@ -519,7 +481,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                             onPressed: () => widget.launcher(f.path),
                             icon: const Icon(Icons.play_circle_fill_rounded),
                           ),
-                          const Text('Reproducir con tu reproductor de video', style: TextStyle(color: Colors.white70)),
+                          const Text('Reproducir', style: TextStyle(color: Colors.white70)),
                         ]),
                       )
                     : InteractiveViewer(
@@ -527,11 +489,17 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                         transformationController: _zoom,
                         minScale: 1,
                         maxScale: 8,
-                        child: Center(
+                        child: Hero(
+                          tag: 'foto_${it.id}',
                           child: Image.file(
                             f,
                             key: const Key('viewerImage'),
                             fit: BoxFit.contain,
+                            width: double.infinity,
+                            height: double.infinity,
+                            frameBuilder: (_, child, frame, sync) => frame != null || sync || _ThumbState.known[it.id] == null
+                                ? child
+                                : Image.file(_ThumbState.known[it.id]!, fit: BoxFit.contain, width: double.infinity, height: double.infinity),
                             errorBuilder: (_, __, ___) => Column(mainAxisSize: MainAxisSize.min, children: [
                               const Icon(Icons.image_not_supported_rounded, color: Colors.white54, size: 64),
                               const SizedBox(height: 8),
@@ -592,14 +560,14 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                 key: const Key('viewerInfo'),
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(12)),
-                child: DefaultTextStyle(
+                child: DefaultTextStyle.merge(
                   style: const TextStyle(color: Colors.white, fontSize: 13),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('${it.date.day} de ${_months[it.date.month - 1]} de ${it.date.year} · ${it.date.hour.toString().padLeft(2, '0')}:${it.date.minute.toString().padLeft(2, '0')}'),
                     Text('${SystemInfo.formatBytes(it.size)} · ${p.dirname(it.relPath) == '.' ? 'Carpeta principal' : p.dirname(it.relPath).replaceAll('\\', ' / ')}'),
                     if (it.width != null && it.height != null) Text('${it.width} × ${it.height} px'),
-                    if (it.camera != null) Text('📷 ${it.camera}', key: const Key('viewerCamera')),
-                    if (it.hasLocation) Text('📍 ${it.latitude!.toStringAsFixed(5)}, ${it.longitude!.toStringAsFixed(5)}', key: const Key('viewerPlace')),
+                    if (it.camera != null) _InfoLine(Icons.photo_camera_rounded, it.camera!, key: const Key('viewerCamera')),
+                    if (it.hasLocation) _InfoLine(Icons.place_rounded, '${it.latitude!.toStringAsFixed(5)}, ${it.longitude!.toStringAsFixed(5)}', key: const Key('viewerPlace')),
                     if (it.description != null) Text('“${it.description}”'),
                   ]),
                 ),
@@ -621,4 +589,12 @@ class _NavButton extends StatelessWidget {
         shape: const CircleBorder(),
         child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: Padding(padding: const EdgeInsets.all(10), child: Icon(icon, color: Colors.white, size: 40))),
       );
+}
+
+class _InfoLine extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _InfoLine(this.icon, this.text, {super.key});
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 14, color: Colors.white70), const SizedBox(width: 5), Text(text)]);
 }

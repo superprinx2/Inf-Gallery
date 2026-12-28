@@ -169,7 +169,7 @@ void main() {
     await t.pumpWidget(MaterialApp(home: GiGooglePhotosPage(controller: SyncController.instance)));
     await waitUntil(t, () => find.byKey(const Key('gNotPaired')).evaluate().isNotEmpty);
     expect(find.text('Ver tus fotos de Google'), findsOneWidget);
-    expect(find.textContaining('Gmail se conecta en el programa'), findsOneWidget);
+    expect(find.textContaining('vincula tu laptop'), findsOneWidget);
     expect(find.byKey(const Key('btnGOpenWeb')), findsOneWidget);
     expect(find.byKey(const Key('btnGMigrateAll')), findsNothing, reason: 'sin laptop no hay acciones de migración');
     await t.tap(find.byKey(const Key('btnGPair')));

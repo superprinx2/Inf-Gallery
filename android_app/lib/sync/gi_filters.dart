@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'sync_page.dart' show GiColors;
+import 'gi_kit.dart';
 
 /// Qué tipo de contenido se quiere ver.
 enum GiKind { all, photo, video }
@@ -99,18 +99,7 @@ class GiFilterBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget chip(String key, String label, bool selected, VoidCallback onTap, {IconData? icon}) => Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: FilterChip(
-            key: Key(key),
-            selected: selected,
-            showCheckmark: false,
-            avatar: icon == null ? null : Icon(icon, size: 18, color: selected ? Colors.white : null),
-            label: Text(label, style: TextStyle(color: selected ? Colors.white : null, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
-            selectedColor: GiColors.violet,
-            onSelected: (_) => onTap(),
-          ),
-        );
+    Widget chip(String key, String label, bool selected, VoidCallback onTap, {IconData? icon}) => GiPill(key: Key(key), label: label, icon: icon, selected: selected, onTap: onTap);
     return SizedBox(
       height: 52,
       child: SingleChildScrollView(
@@ -132,7 +121,7 @@ class GiFilterBar extends StatelessWidget {
               child: TextButton(
                 key: const Key('filterClear'),
                 onPressed: () => onChanged(GiFilter.none),
-                child: Text(shown == null ? 'Quitar filtros' : 'Quitar filtros ($shown)'),
+                child: Text(shown == null ? 'Quitar' : 'Quitar ($shown)'),
               ),
             ),
         ]),
@@ -149,48 +138,36 @@ Future<GiFilter?> showGiDatePicker(BuildContext context, {required Iterable<Date
     byYear.putIfAbsent(d.year, () => {}).add(d.month);
   }
   final years = byYear.keys.toList()..sort((a, b) => b.compareTo(a));
-  return showModalBottomSheet<GiFilter>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (ctx) => SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .75),
-        child: ListView(key: const Key('giDateSheet'), shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
-          const Text('Elegir fecha', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          ListTile(
-            key: const Key('dateAny'),
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.all_inclusive_rounded),
-            title: const Text('Todas las fechas'),
-            selected: current.year == null,
-            onTap: () => Navigator.pop(ctx, current.copyWith(year: () => null)),
-          ),
-          if (years.isEmpty) const Padding(padding: EdgeInsets.all(12), child: Text('No hay fotos con fecha.')),
-          for (final y in years) ...[
-            const Divider(height: 18),
-            Row(children: [
-              Expanded(child: Text('$y', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
-              OutlinedButton(
-                key: Key('dateYear_$y'),
-                onPressed: () => Navigator.pop(ctx, current.copyWith(year: () => y)),
-                child: const Text('Todo el año'),
-              ),
-            ]),
-            const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 6, children: [
+  return giSheet<GiFilter>(
+    context,
+    key: const Key('giDateSheet'),
+    title: 'Fecha',
+    children: (ctx) => [
+      GiRow(
+        key: const Key('dateAny'),
+        icon: Icons.all_inclusive_rounded,
+        title: 'Todas',
+        trailing: current.year == null ? const Icon(Icons.check_rounded) : null,
+        onTap: () => Navigator.pop(ctx, current.copyWith(year: () => null)),
+      ),
+      for (final y in years)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('$y', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 10),
+            Wrap(runSpacing: 8, children: [
+              GiPill(key: Key('dateYear_$y'), label: 'Todo el año', selected: current.year == y && current.month == null, onTap: () => Navigator.pop(ctx, current.copyWith(year: () => y))),
               for (final m in (byYear[y]!.toList()..sort()))
-                ChoiceChip(
+                GiPill(
                   key: Key('dateMonth_${y}_$m'),
-                  label: Text(giMonths[m - 1].substring(0, 3)),
+                  label: giMonths[m - 1].substring(0, 3),
                   selected: current.year == y && current.month == m,
-                  onSelected: (_) => Navigator.pop(ctx, current.copyWith(year: () => y, month: () => m)),
+                  onTap: () => Navigator.pop(ctx, current.copyWith(year: () => y, month: () => m)),
                 ),
             ]),
-          ],
-        ]),
-      ),
-    ),
+          ]),
+        ),
+    ],
   );
 }

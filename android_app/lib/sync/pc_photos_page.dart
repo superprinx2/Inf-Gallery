@@ -6,7 +6,8 @@ import 'package:aves/services/common/services.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:aves/sync/gi_filters.dart';
 import 'package:aves/sync/gi_fullscreen.dart';
-import 'package:aves/sync/sync_page.dart' show GiColors, formatBytes;
+import 'package:aves/sync/gi_kit.dart';
+import 'package:aves/sync/sync_page.dart' show GiColors, GiSyncPage, formatBytes;
 import 'package:gi_core/gi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -335,7 +336,7 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
       setState(() {
         _loading = false;
         _online = false;
-        _error = 'Primero vincula tu laptop en "Sincronizar con PC".';
+        _error = 'Sin vincular';
       });
       return;
     }
@@ -370,11 +371,11 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
   Future<void> _clearCache() async {
     final size = await PcPhotoCache.instance.sizeBytes();
     if (!mounted) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
+    final ok = await giDialog<bool>(
+      context,
+      (ctx) => AlertDialog(
         title: const Text('¿Borrar la caché?'),
-        content: Text('Se liberarán ${formatBytes(size)} del celular. Tus fotos siguen en la laptop; sin conexión ya no podrás verlas aquí hasta volver a abrirlas.'),
+        content: Text('Libera ${formatBytes(size)}. Tus fotos siguen en la laptop.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           FilledButton(key: const Key('btnConfirmClearCache'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Borrar caché')),
@@ -385,14 +386,14 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
     final freed = await PcPhotoCache.instance.clear();
     if (!mounted) return;
     setState(() => _items = _online ? _items : []);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Caché borrada (${formatBytes(freed)} liberados)')));
+    giToast(context, 'Caché borrada (${formatBytes(freed)} liberados)', ok: true);
   }
 
   @override
   Widget build(BuildContext context) {
     final groups = _byMonth;
     final visible = _visible;
-    return Scaffold(
+    return GiPage(child: Scaffold(
       appBar: AppBar(
         title: const Text('Fotos en mi PC'),
         actions: [
@@ -418,25 +419,39 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
                 child: GiFilterBar(value: _filter, shown: visible.length, dates: _items.map((e) => e.date), onChanged: (f) => setState(() => _filter = f)),
               ),
             if (_items.isNotEmpty && visible.isEmpty)
-              const SliverToBoxAdapter(
-                child: Padding(padding: EdgeInsets.all(32), child: Text('Ninguna foto coincide con los filtros.', key: Key('pcNoMatch'), textAlign: TextAlign.center)),
+              SliverToBoxAdapter(
+                child: GiEmpty(
+                  icon: Icons.filter_alt_off_rounded,
+                  title: 'Nada con esos filtros',
+                  titleKey: const Key('pcNoMatch'),
+                  actions: [OutlinedButton(onPressed: () => setState(() => _filter = GiFilter.none), child: const Text('Quitar filtros'))],
+                ),
               ),
+            if (_items.isEmpty && _loading) const SliverToBoxAdapter(child: GiGridSkeleton()),
             if (_items.isEmpty && !_loading)
-              const SliverFillRemaining(
+              SliverFillRemaining(
                 hasScrollBody: false,
-                child: Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Text('Aquí verás las fotos guardadas en tu laptop.\nConéctate a la misma red Wi-Fi con el programa abierto.', textAlign: TextAlign.center),
-                  ),
+                child: GiEmpty(
+                  icon: Icons.laptop_windows_rounded,
+                  title: c.pairing == null ? 'Vincula tu laptop' : 'Aún no hay fotos de tu laptop',
+                  detail: 'Abre el programa en la laptop, en el mismo Wi-Fi.',
+                  actions: [
+                    if (c.pairing == null)
+                      FilledButton(
+                        onPressed: () async {
+                          await Navigator.of(context).push(MaterialPageRoute(settings: const RouteSettings(name: GiSyncPage.routeName), builder: (_) => GiSyncPage(controller: c)));
+                          if (mounted) await _refresh();
+                        },
+                        child: const Text('Vincular'),
+                      )
+                    else
+                      OutlinedButton(onPressed: _refresh, child: const Text('Reintentar')),
+                  ],
                 ),
               ),
             for (final g in groups.entries) ...[
               SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-                  child: Text(g.key, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                ),
+                child: GiMonth(g.key),
               ),
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -445,13 +460,13 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
                   delegate: SliverChildBuilderDelegate(
                     (context, i) {
                       final it = g.value[i];
-                      return GestureDetector(
+                      return GiPress(
                         key: Key('pcThumb_${it.name}'),
-                        onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => GiPcViewer(items: visible, index: visible.indexOf(it), controller: c, online: _online),
+                        onTap: () => Navigator.of(context).push(giPhotoRoute(
+                          (_) => GiPcViewer(items: visible, index: visible.indexOf(it), controller: c, online: _online),
                         )),
                         child: Stack(fit: StackFit.expand, children: [
-                          GiPcThumb(item: it, controller: c, online: _online),
+                          Hero(tag: 'pc_${it.id}', child: GiPcThumb(item: it, controller: c, online: _online)),
                           if (_favs.isFavorite(it.id))
                             const Positioned(right: 4, top: 4, child: Icon(Icons.star_rounded, size: 18, color: Colors.amber, shadows: [Shadow(blurRadius: 4)])),
                         ]),
@@ -467,7 +482,7 @@ class _GiPcPhotosPageState extends State<GiPcPhotosPage> {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -485,16 +500,17 @@ class _StatusBar extends StatelessWidget {
         ? 'Conectando con $pcName…'
         : online
             ? 'Conectado a $pcName · $count fotos y videos'
-            : (error ?? 'Sin conexión con la laptop · mostrando lo guardado en este celular');
-    return Container(
+            : (error ?? 'Sin conexión · mostrando lo guardado aquí');
+    return Padding(
       key: const Key('pcStatus'),
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(14), border: Border.all(color: color.withValues(alpha: .4))),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
       child: Row(children: [
-        if (loading) const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) else Icon(online ? Icons.cloud_done_rounded : Icons.cloud_off_rounded, color: color),
+        if (loading)
+          const SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 2))
+        else
+          Container(width: 10, height: 10, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
         const SizedBox(width: 10),
-        Expanded(child: Text(text, key: const Key('pcStatusText'))),
+        Expanded(child: Text(text, key: const Key('pcStatusText'), style: giDim(context))),
       ]),
     );
   }
@@ -511,6 +527,9 @@ class GiPcThumb extends StatefulWidget {
 }
 
 class GiPcThumbState extends State<GiPcThumb> {
+  /// Miniaturas ya vistas: el visor arranca con ellas sin esperar al disco.
+  static final Map<String, File> known = {};
+
   File? _file;
   bool _none = false;
   GiPcCancel? _cancel;
@@ -546,6 +565,7 @@ class GiPcThumbState extends State<GiPcThumb> {
     final id = widget.item.id;
     final f = await cache.thumbFile(id);
     if (await f.exists()) {
+      known[id] = f;
       if (mounted) setState(() => _file = f);
       return;
     }
@@ -564,6 +584,7 @@ class GiPcThumbState extends State<GiPcThumb> {
     try {
       final ok = await GiPcFetch.fetch(client, '/api/thumb', {'id': id}, f, cancel: cancel);
       if (ok) {
+        known[id] = f;
         if (mounted && widget.item.id == id) setState(() => _file = f);
       } else {
         await (await cache.noThumbMarker(id)).writeAsString('');
@@ -577,9 +598,9 @@ class GiPcThumbState extends State<GiPcThumb> {
     final video = widget.item.kind == MediaKind.video;
     return Stack(fit: StackFit.expand, children: [
       if (_file != null)
-        Image.file(_file!, fit: BoxFit.cover, cacheWidth: 260, gaplessPlayback: true, errorBuilder: (_, _, _) => const _Placeholder(icon: Icons.broken_image_rounded))
+        Image.file(_file!, fit: BoxFit.cover, cacheWidth: 260, gaplessPlayback: true, frameBuilder: giFadeIn, errorBuilder: (_, _, _) => const GiThumbBox(icon: Icons.broken_image_rounded))
       else
-        _Placeholder(icon: video ? Icons.movie_rounded : (_none ? Icons.image_rounded : Icons.downloading_rounded)),
+        GiThumbBox(icon: video ? Icons.movie_rounded : (_none ? Icons.image_rounded : null)),
       if (video)
         const Positioned(right: 4, bottom: 4, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 22, shadows: [Shadow(blurRadius: 6)])),
     ]);
@@ -595,16 +616,6 @@ Future<void> giPrefetchPreview(SyncController c, LibraryItem it) async {
   try {
     await GiPcFetch.fetch(client, '/api/preview', {'id': it.id}, f);
   } catch (_) {}
-}
-
-class _Placeholder extends StatelessWidget {
-  final IconData icon;
-  const _Placeholder({required this.icon});
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Container(color: dark ? Colors.white10 : Colors.black12, child: Icon(icon, color: dark ? Colors.white38 : Colors.black38));
-  }
 }
 
 /// Visor a pantalla completa (deslizar entre fotos, zoom con dos dedos).
@@ -666,7 +677,7 @@ class _GiPcViewerState extends State<GiPcViewer> {
           setState(() => _index = i);
           _prefetch(i);
         },
-        itemBuilder: (context, i) => _FullItem(item: widget.items[i], controller: widget.controller, online: widget.online),
+        itemBuilder: (context, i) => HeroMode(enabled: i == _index, child: _FullItem(key: ValueKey(widget.items[i].id), item: widget.items[i], controller: widget.controller, online: widget.online)),
       ),
       ),
     );
@@ -677,7 +688,7 @@ class _FullItem extends StatefulWidget {
   final LibraryItem item;
   final SyncController controller;
   final bool online;
-  const _FullItem({required this.item, required this.controller, required this.online});
+  const _FullItem({super.key, required this.item, required this.controller, required this.online});
 
   @override
   State<_FullItem> createState() => _FullItemState();
@@ -685,7 +696,7 @@ class _FullItem extends StatefulWidget {
 
 class _FullItemState extends State<_FullItem> {
   File? _file;
-  File? _thumb;
+  late File? _thumb = GiPcThumbState.known[widget.item.id];
   String? _error;
   bool _loading = false;
   bool _original = false;
@@ -701,6 +712,14 @@ class _FullItemState extends State<_FullItem> {
     final t = await PcPhotoCache.instance.thumbFile(widget.item.id);
     if (t.existsSync() && mounted) setState(() => _thumb = t);
   }
+
+  Widget _photo(File f, {int? width}) => Image.file(
+        f,
+        cacheWidth: width,
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => const Center(child: Text('Formato no compatible para vista previa', style: TextStyle(color: Colors.white70))),
+      );
 
   Future<void> _loadImage() async {
     final cache = PcPhotoCache.instance;
@@ -721,7 +740,7 @@ class _FullItemState extends State<_FullItem> {
     }
     final client = widget.controller.client;
     if (client == null || !widget.online) {
-      if (mounted) setState(() => _error = 'Sin conexión con la laptop: esta foto no está guardada en el celular.');
+      if (mounted) setState(() => _error = 'Sin conexión: esta foto no está guardada en el celular.');
       return;
     }
     setState(() => _loading = true);
@@ -793,7 +812,6 @@ class _FullItemState extends State<_FullItem> {
         Center(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           IconButton(key: const Key('btnPlayPcVideo'), iconSize: 96, color: Colors.white, onPressed: _playVideo, icon: const Icon(Icons.play_circle_fill_rounded)),
-          const Text('Reproducir video', style: TextStyle(color: Colors.white)),
           if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: Colors.white70), textAlign: TextAlign.center)),
         ]),
         ),
@@ -801,19 +819,32 @@ class _FullItemState extends State<_FullItem> {
     }
     return Stack(fit: StackFit.expand, children: [
       // Mientras llega la vista grande se ve la miniatura (nunca pantalla negra).
-      if (_file == null && _thumb != null) Image.file(_thumb!, fit: BoxFit.contain, gaplessPlayback: true),
-      if (_file != null)
-        InteractiveViewer(
-          maxScale: 8,
-          child: Image.file(_file!, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, _, _) => const Center(child: Text('Formato no compatible para vista previa', style: TextStyle(color: Colors.white70)))),
+      InteractiveViewer(
+        maxScale: 8,
+        scaleEnabled: _file != null,
+        panEnabled: _file != null,
+        child: Hero(
+          tag: 'pc_${widget.item.id}',
+          child: Stack(fit: StackFit.expand, children: [
+            if (_thumb != null && _file == null) _photo(_thumb!, width: 260),
+            if (_file != null) _photo(_file!),
+          ]),
         ),
-      if (_loading) const Center(child: CircularProgressIndicator()),
+      ),
+      if (_loading)
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: LinearProgressIndicator(minHeight: 3, color: Colors.white, backgroundColor: Colors.white.withValues(alpha: .15), borderRadius: BorderRadius.zero),
+        ),
       if (_file != null && !_original && widget.online && !_loading)
         Positioned(
           right: 12,
           bottom: GiFullscreen.bottomInset(context),
-          child: FilledButton.tonalIcon(
+          child: FilledButton.icon(
             key: const Key('btnPcOriginal'),
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xD92A2A2A), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
             onPressed: loadOriginal,
             icon: const Icon(Icons.hd_rounded),
             label: Text('Original · ${formatBytes(widget.item.size)}'),

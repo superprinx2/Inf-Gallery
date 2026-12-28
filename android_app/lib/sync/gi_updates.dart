@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:aves/sync/gi_kit.dart';
 import 'package:aves/sync/gi_style.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:device_info_plus/device_info_plus.dart';
@@ -11,7 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Versión de Inf Gallery (se compara con la última publicada en GitHub).
-const String kGiVersion = '1.8.4';
+const String kGiVersion = '1.8.9';
 
 enum GiUpdateState { idle, checking, upToDate, available, downloading, readyToInstall, error }
 
@@ -121,10 +122,7 @@ class GiUpdates extends ChangeNotifier {
       (await SharedPreferences.getInstance()).remove(_kSnooze);
       final r = await SyncNative.installApk(file.path);
       if (r == 'needs_permission' && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          duration: Duration(seconds: 8),
-          content: Text('Activa "Permitir de esta fuente" para Inf Gallery y vuelve a pulsar Actualizar.'),
-        ));
+        giToast(context, 'Activa "Permitir de esta fuente" para Inf Gallery y vuelve a pulsar Actualizar.');
       }
     } catch (e) {
       state = GiUpdateState.error;
@@ -140,16 +138,16 @@ class GiUpdates extends ChangeNotifier {
     _promptOpen = true;
     final rel = latest!;
     final notes = rel.notes.trim();
-    final choice = await showDialog<String>(
-      context: context,
+    final choice = await giDialog<String>(
+      context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
+      (ctx) => AlertDialog(
         key: const Key('giUpdatePrompt'),
         icon: const Icon(Icons.system_update_rounded, size: 40),
         title: Text('¡Nueva versión ${rel.version}!'),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Tienes la $current. Se descarga desde GitHub, se verifica y se instala encima: no pierdes fotos ni ajustes.'),
+            Text('No pierdes fotos ni ajustes.'),
             if (notes.isNotEmpty) ...[
               const SizedBox(height: 10),
               Text(notes.length > 900 ? '${notes.substring(0, 900)}…' : notes, style: const TextStyle(fontSize: 13)),
@@ -198,12 +196,12 @@ class GiUpdateTile extends StatelessWidget {
         };
         final ok = u.state == GiUpdateState.upToDate;
         return Container(
-          margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-          decoration: BoxDecoration(color: giCardColor(context), borderRadius: BorderRadius.circular(20)),
+          
+          decoration: BoxDecoration(color: giCardColor(context), borderRadius: BorderRadius.circular(18)),
           child: ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             leading: const GiIconBadge(icon: Icons.system_update_alt_rounded, gradient: GiColors.gradient),
-            title: const Text('Actualizaciones', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700)),
+            title: const Text('Actualizaciones', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600)),
             subtitle: Text.rich(
               TextSpan(children: [
                 TextSpan(text: 'Inf Gallery ${u.current} · '),

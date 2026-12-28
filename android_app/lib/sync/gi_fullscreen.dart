@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'gi_kit.dart';
+
 /// Visor a pantalla completa: se abre sin barras (ni la de arriba ni los botones
 /// de Android); un toque las muestra u oculta. Lo que va abajo (p. ej. "Original")
 /// usa [GiFullscreen.bottomInset] para no quedar nunca debajo de los botones.
@@ -60,7 +62,7 @@ class _GiFullscreenScaffoldState extends State<GiFullscreenScaffold> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return GiPage(child: Scaffold(
       key: const Key('giFullscreen'),
       backgroundColor: Colors.black,
       extendBodyBehindAppBar: true,
@@ -73,9 +75,12 @@ class _GiFullscreenScaffoldState extends State<GiFullscreenScaffold> {
             ignoring: !_visible,
             child: AppBar(
               key: const Key('giFullscreenBar'),
-              backgroundColor: Colors.black54,
+              backgroundColor: Colors.transparent,
+              flexibleSpace: const DecoratedBox(
+                decoration: BoxDecoration(gradient: LinearGradient(colors: [Colors.black87, Colors.transparent], begin: Alignment.topCenter, end: Alignment.bottomCenter)),
+              ),
               foregroundColor: Colors.white,
-              title: Text(widget.title, style: const TextStyle(fontSize: 15), maxLines: 1, overflow: TextOverflow.ellipsis),
+              title: Text(widget.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white), maxLines: 1, overflow: TextOverflow.ellipsis),
               actions: widget.actions,
             ),
           ),
@@ -87,6 +92,6 @@ class _GiFullscreenScaffoldState extends State<GiFullscreenScaffold> {
         onTap: _toggle,
         child: GiFullscreen(chromeVisible: _visible, child: widget.body),
       ),
-    );
+    ));
   }
 }

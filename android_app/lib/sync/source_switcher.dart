@@ -1,6 +1,6 @@
 import 'package:aves/sync/google_photos_page.dart';
 import 'package:aves/sync/pc_photos_page.dart';
-import 'package:aves/sync/sync_page.dart' show GiColors;
+import 'package:aves/sync/gi_kit.dart';
 import 'package:aves/sync/unified_page.dart';
 
 export 'package:aves/sync/unified_page.dart' show GiPhoneItem, GiSourcePrefs, GiUnifiedPage, openGiSources, showGiSourcePicker;
@@ -32,25 +32,24 @@ class GiSourceSwitcher extends StatelessWidget {
     Widget chip(GiSource s, IconData icon, String label) {
       final sel = s == current;
       return Expanded(
-        child: InkWell(
+        child: GiPress(
           key: Key('source_${s.name}'),
-          borderRadius: BorderRadius.circular(22),
           onTap: () => _go(context, s),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 180),
             padding: const EdgeInsets.symmetric(vertical: 9),
             decoration: BoxDecoration(
-              gradient: sel ? GiColors.gradient : null,
+              color: sel ? Colors.white : Colors.transparent,
               borderRadius: BorderRadius.circular(22),
             ),
             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(icon, size: 18, color: sel ? Colors.white : Colors.white70),
+              Icon(icon, size: 18, color: sel ? Colors.black : Colors.white70),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: sel ? Colors.white : Colors.white70, fontWeight: sel ? FontWeight.w800 : FontWeight.w500, fontSize: 13)),
+                    style: TextStyle(color: sel ? Colors.black : Colors.white70, fontWeight: sel ? FontWeight.w600 : FontWeight.w500, fontSize: 13)),
               ),
             ]),
           ),

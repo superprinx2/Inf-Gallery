@@ -82,10 +82,8 @@ class _HomePageState extends State<HomePage> {
       go: _go,
       back: _back,
       child: Scaffold(
-        body: Container(
-          decoration: const BoxDecoration(
-            gradient: RadialGradient(center: Alignment(-0.9, -1.1), radius: 1.6, colors: [Color(0xFF2A1748), GiColors.bg]),
-          ),
+        body: ColoredBox(
+          color: GiColors.bg,
           child: SafeArea(
             child: Column(
               children: [
@@ -148,23 +146,20 @@ class _TopBar extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(24, 18, 16, 12),
       child: Row(
         children: [
-          ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.asset('assets/logo.png', width: 46, height: 46)),
-          const SizedBox(width: 14),
+          ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.asset('assets/logo.png', width: 42, height: 42)),
+          const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ShaderMask(
-                  shaderCallback: (r) => GiColors.brandGradient.createShader(r),
-                  child: const Text('Inf Gallery', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white)),
-                ),
-                const Text('Tus fotos de Google Fotos y del celular, directo a tu laptop', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: GiColors.textDim)),
-              ],
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ShaderMask(
+                shaderCallback: (r) => GiColors.brandGradient.createShader(r),
+                child: const Text('Inf Gallery', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: Colors.white)),
+              ),
             ),
           ),
           Container(
             padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(color: GiColors.card, borderRadius: BorderRadius.circular(16)),
+            decoration: BoxDecoration(color: GiColors.card, borderRadius: BorderRadius.circular(24)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               _TabButton(key: const Key('tabHome'), icon: Icons.home_rounded, label: 'Inicio', selected: tab == HomeTabs.home, onTap: () => onTab(HomeTabs.home)),
               _TabButton(key: const Key('btnOpenGallery'), icon: Icons.photo_library_rounded, label: 'Galería', selected: tab == HomeTabs.gallery, onTap: () => onTab(HomeTabs.gallery)),
@@ -196,20 +191,19 @@ class _TabButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tooltip(
         message: label,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+        child: GiPress(
           onTap: onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 160),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(gradient: selected ? GiColors.brandGradient : null, borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: selected ? Colors.white : Colors.transparent, borderRadius: BorderRadius.circular(20)),
             child: LayoutBuilder(builder: (context, _) {
               final narrow = MediaQuery.sizeOf(context).width < 1100;
               return Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(icon, size: 18, color: selected ? Colors.white : GiColors.textDim),
+                Icon(icon, size: 18, color: selected ? Colors.black : GiColors.textDim),
                 if (!narrow || selected) ...[
                   const SizedBox(width: 6),
-                  Text(label, style: TextStyle(fontWeight: selected ? FontWeight.w800 : FontWeight.w600, color: selected ? Colors.white : GiColors.textDim)),
+                  Text(label, style: TextStyle(fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: selected ? Colors.black : GiColors.textDim)),
                 ],
               ]);
             }),
@@ -224,7 +218,6 @@ class _PairingColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final qr = controller.qrPayload;
     final connected = controller.isPhoneConnected;
     return StepCard(
       step: 1,
@@ -234,14 +227,122 @@ class _PairingColumn extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _QrBox(controller: controller),
+          PhoneStatus(device: controller.pairedDevice, connected: connected),
+          if (controller.showOldCodeNotice) ...[
+            const SizedBox(height: 12),
+            Container(
+              key: const Key('oldCodeBanner'),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: GiColors.red.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+              child: const Row(children: [
+                Icon(Icons.qr_code_scanner_rounded, color: GiColors.red),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Un celular usó un código viejo: escanea este QR otra vez.',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ]),
+            ),
+          ],
+          if (!controller.firewallOk && !connected) ...[
+            const SizedBox(height: 12),
+            Container(
+              key: const Key('firewallBanner'),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: GiColors.amber.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Row(children: [
+                  Icon(Icons.shield_rounded, color: GiColors.amber, size: 20),
+                  SizedBox(width: 8),
+                  Expanded(child: Text('¿El celular se queda en "Conectando…"?', style: TextStyle(fontWeight: FontWeight.w700))),
+                ]),
+                const SizedBox(height: 4),
+                const Text('Puede ser el Firewall. Windows te pedirá confirmar.',
+                    style: TextStyle(color: GiColors.textDim, fontSize: 12.5)),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  key: const Key('btnFixFirewall'),
+                  onPressed: controller.fixingFirewall ? null : controller.fixFirewall,
+                  style: FilledButton.styleFrom(backgroundColor: GiColors.amber, foregroundColor: Colors.black),
+                  icon: controller.fixingFirewall ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.verified_user_rounded),
+                  label: const Text('Permitir conexión del celular'),
+                ),
+              ]),
+            ),
+          ],
+          if (!connected) ...[
+            const SizedBox(height: 14),
+            const Text('En la app del celular toca "Sincronizar con PC" y escanea este código, en el mismo Wi-Fi.', style: TextStyle(color: GiColors.textDim, height: 1.4)),
+          ],
+          if (controller.manualCode != null && !connected) ...[
+            const SizedBox(height: 10),
+            Row(children: [
+              const Icon(Icons.keyboard_rounded, size: 16, color: GiColors.textDim),
+              const SizedBox(width: 6),
+              Expanded(
+                child: SelectableText('Código manual: ${controller.manualCode}', key: const Key('manualCode'), style: const TextStyle(color: GiColors.textDim, fontSize: 12)),
+              ),
+              IconButton(
+                key: const Key('btnCopyCode'),
+                tooltip: 'Copiar código',
+                iconSize: 18,
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: controller.manualCode!));
+                  if (context.mounted) {
+                    giToast(context, 'Código copiado', ok: true);
+                  }
+                },
+                icon: const Icon(Icons.copy_rounded),
+              ),
+            ]),
+          ],
+          if (controller.localReceived > 0) ...[
+            const SizedBox(height: 12),
+            _InfoPill(
+              icon: Icons.phone_android_rounded,
+              color: GiColors.cyan,
+              text: 'Del celular: ${controller.localReceived} archivos (${SystemInfo.formatBytes(controller.localBytes)})',
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// El código QR. Con el celular ya conectado se guarda detrás de un botón.
+class _QrBox extends StatefulWidget {
+  final AppController controller;
+  const _QrBox({required this.controller});
+  @override
+  State<_QrBox> createState() => _QrBoxState();
+}
+
+class _QrBoxState extends State<_QrBox> {
+  bool _show = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final qr = controller.qrPayload;
+    final hidden = controller.isPhoneConnected && !_show;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOut,
+      alignment: Alignment.topCenter,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (!hidden) ...[
           Center(
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 400),
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: [BoxShadow(color: (connected ? GiColors.green : GiColors.violet).withValues(alpha: 0.45), blurRadius: 30)],
+                borderRadius: BorderRadius.circular(20),
               ),
               child: qr == null
                   ? SizedBox(
@@ -265,122 +366,18 @@ class _PairingColumn extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 18),
-          PhoneStatus(device: controller.pairedDevice, connected: connected),
-          if (controller.showOldCodeNotice) ...[
-            const SizedBox(height: 12),
-            Container(
-              key: const Key('oldCodeBanner'),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: GiColors.red.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12), border: Border.all(color: GiColors.red.withValues(alpha: 0.5))),
-              child: const Row(children: [
-                Icon(Icons.qr_code_scanner_rounded, color: GiColors.red),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text('Un celular intentó conectarse con un código viejo. En la app toca "Volver a escanear" y escanea este QR.',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
-                ),
-              ]),
-            ),
-          ],
-          if (!controller.firewallOk && !connected) ...[
-            const SizedBox(height: 12),
-            Container(
-              key: const Key('firewallBanner'),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: GiColors.amber.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: GiColors.amber.withValues(alpha: 0.5)),
-              ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Row(children: [
-                  Icon(Icons.shield_rounded, color: GiColors.amber, size: 20),
-                  SizedBox(width: 8),
-                  Expanded(child: Text('¿El celular se queda en "Conectando…"?', style: TextStyle(fontWeight: FontWeight.w700))),
-                ]),
-                const SizedBox(height: 4),
-                const Text('El Firewall de Windows puede estar bloqueándolo. Permite la conexión (Windows te pedirá confirmar).',
-                    style: TextStyle(color: GiColors.textDim, fontSize: 12.5)),
-                const SizedBox(height: 8),
-                FilledButton.icon(
-                  key: const Key('btnFixFirewall'),
-                  onPressed: controller.fixingFirewall ? null : controller.fixFirewall,
-                  style: FilledButton.styleFrom(backgroundColor: GiColors.amber, foregroundColor: Colors.black),
-                  icon: controller.fixingFirewall ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.verified_user_rounded),
-                  label: const Text('Permitir conexión del celular'),
-                ),
-              ]),
-            ),
-          ],
-          const SizedBox(height: 14),
-          _HelpSteps(lines: const [
-            'Instala la app Inf Gallery en tu celular.',
-            'Conecta el celular y la laptop al mismo Wi-Fi.',
-            'En la app toca "Sincronizar con PC" y escanea este código.',
-          ]),
-          if (controller.manualCode != null) ...[
-            const SizedBox(height: 10),
-            Row(children: [
-              const Icon(Icons.keyboard_rounded, size: 16, color: GiColors.textDim),
-              const SizedBox(width: 6),
-              Expanded(
-                child: SelectableText('Código manual: ${controller.manualCode}', key: const Key('manualCode'), style: const TextStyle(color: GiColors.textDim, fontSize: 12)),
-              ),
-              IconButton(
-                key: const Key('btnCopyCode'),
-                tooltip: 'Copiar código',
-                iconSize: 18,
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: controller.manualCode!));
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Código copiado'), behavior: SnackBarBehavior.floating));
-                  }
-                },
-                icon: const Icon(Icons.copy_rounded),
-              ),
-            ]),
-          ],
-          if (controller.localReceived > 0) ...[
-            const SizedBox(height: 12),
-            _InfoPill(
-              icon: Icons.phone_android_rounded,
-              color: GiColors.cyan,
-              text: 'Del celular: ${controller.localReceived} archivos (${SystemInfo.formatBytes(controller.localBytes)})',
-            ),
-          ],
         ],
-      ),
-    );
-  }
-}
-
-class _HelpSteps extends StatelessWidget {
-  final List<String> lines;
-  const _HelpSteps({required this.lines});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        for (var i = 0; i < lines.length; i++)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 20,
-                  height: 20,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(color: GiColors.violet.withValues(alpha: 0.25), shape: BoxShape.circle),
-                  child: Text('${i + 1}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                ),
-                const SizedBox(width: 8),
-                Expanded(child: Text(lines[i], style: const TextStyle(color: GiColors.textDim))),
-              ],
+        if (controller.isPhoneConnected)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const Key('btnToggleQr'),
+              onPressed: () => setState(() => _show = !_show),
+              icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+              label: Text(_show ? 'Ocultar código' : 'Mostrar código'),
             ),
           ),
-      ],
+      ]),
     );
   }
 }
@@ -395,7 +392,7 @@ class _InfoPill extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12), border: Border.all(color: color.withValues(alpha: 0.4))),
+      decoration: BoxDecoration(color: GiColors.tile, borderRadius: BorderRadius.circular(12)),
       child: Row(children: [
         Icon(icon, color: color, size: 18),
         const SizedBox(width: 8),
@@ -412,11 +409,7 @@ class _MigrationColumn extends StatelessWidget {
   const _MigrationColumn({required this.controller, required this.pickFolder, required this.openFolder});
 
   void _snack(BuildContext context, String msg, {bool error = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      backgroundColor: error ? GiColors.red : null,
-      behavior: SnackBarBehavior.floating,
-    ));
+    giToast(context, msg, error: error);
   }
 
   @override
@@ -428,7 +421,7 @@ class _MigrationColumn extends StatelessWidget {
       children: [
         StepCard(
           step: 2,
-          title: 'Carpeta donde se guardarán tus fotos',
+          title: 'Carpeta de tus fotos',
           icon: Icons.folder_rounded,
           done: c.hasDestination,
           child: Column(
@@ -441,13 +434,14 @@ class _MigrationColumn extends StatelessWidget {
               ),
               if (free != null) ...[
                 const SizedBox(height: 4),
-                Text('Espacio libre: ${SystemInfo.formatBytes(free)}${free < 110 * 1024 * 1024 * 1024 ? '  ·  Para 100 GB de fotos necesitas más espacio' : ''}',
+                Text('Espacio libre: ${SystemInfo.formatBytes(free)}${free < 110 * 1024 * 1024 * 1024 ? '  ·  Puede no alcanzar' : ''}',
                     style: TextStyle(color: free < 110 * 1024 * 1024 * 1024 ? GiColors.amber : GiColors.textDim, fontSize: 12.5)),
               ],
               const SizedBox(height: 12),
               Wrap(spacing: 10, runSpacing: 10, children: [
                 FilledButton.icon(
                   key: const Key('btnChooseFolder'),
+                  style: c.hasDestination ? FilledButton.styleFrom(backgroundColor: GiColors.tile) : null,
                   onPressed: c.isMigrating
                       ? null
                       : () async {
@@ -519,8 +513,7 @@ class _StuckCard extends StatelessWidget {
       icon: Icons.report_problem_rounded,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(
-          'Estas fotos fallaron en varios intentos, así que ya no frenan la migración. Siguen en Google Fotos. '
-          'Puedes reintentarlas cuando quieras.',
+          'Fallaron en varios intentos y siguen en Google Fotos. No frenan la migración.',
           key: const Key('stuckText'),
           style: const TextStyle(color: GiColors.textDim, fontSize: 12.5),
         ),
@@ -585,11 +578,9 @@ class _DriveCard extends StatelessWidget {
     return StepCard(
       title: 'Google Drive',
       icon: Icons.add_to_drive_rounded,
+      trailing: Tooltip(message: 'Incluir Drive', child: Switch(key: const Key('switchDrive'), value: c.includeDrive, onChanged: (v) => c.setIncludeDrive(v))),
       done: p.state == EngineState.finished && p.remaining == 0 && total > 0,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('También copio las imágenes y videos que tienes en Google Drive (solo los tuyos). De Drive no se borra nada.',
-            style: TextStyle(color: GiColors.textDim, fontSize: 12.5)),
-        const SizedBox(height: 10),
         Text(text, key: const Key('driveStatus'), style: TextStyle(fontWeight: FontWeight.w700, color: color)),
         if (running || total > 0) ...[
           const SizedBox(height: 8),
@@ -611,12 +602,8 @@ class _DriveCard extends StatelessWidget {
                     if (err != null) onError(err);
                   },
             icon: const Icon(Icons.cloud_download_rounded),
-            label: const Text('Copiar de Drive ahora'),
+            label: const Text('Copiar ahora'),
           ),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            const Text('Incluir Drive'),
-            Switch(key: const Key('switchDrive'), value: c.includeDrive, onChanged: (v) => c.setIncludeDrive(v)),
-          ]),
         ]),
       ]),
     );
@@ -662,12 +649,10 @@ class _GoogleCard extends StatelessWidget {
             ]),
             const SizedBox(height: 6),
           ],
-          Text(
+          if (state != GoogleConnState.loggedIn) Text(
             c.chromeAccount.isNotEmpty
-                ? 'Tu correo ya viene puesto: solo confírmalo (contraseña, PIN/huella de Windows o el aviso en tu celular). '
-                    'Se hace UNA sola vez: el programa recuerda la sesión. Nunca ve tu contraseña.'
-                : 'Se abre una ventana de inicio de sesión de Google. Entra con tu Gmail (el programa nunca ve tu contraseña). '
-                    'Se hace una sola vez: después el programa recuerda la sesión y trabaja en segundo plano.',
+                ? 'Tu correo ya viene puesto: solo confírmalo. Es una sola vez y el programa nunca ve tu contraseña.'
+                : 'Entra con tu Gmail en la ventana de Google. Es una sola vez y el programa nunca ve tu contraseña.',
             style: TextStyle(color: GiColors.textDim.withValues(alpha: 0.9), fontSize: 12.5, height: 1.35),
           ),
           const SizedBox(height: 12),
@@ -675,20 +660,19 @@ class _GoogleCard extends StatelessWidget {
             FilledButton.icon(
               key: const Key('btnConnectGoogle'),
               onPressed: c.openingBrowser ? null : c.connectGoogle,
+              style: state == GoogleConnState.loggedIn ? FilledButton.styleFrom(backgroundColor: GiColors.tile) : null,
               icon: c.openingBrowser ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.open_in_browser_rounded),
               label: Text(state == GoogleConnState.loggedIn ? 'Ver ventana de Google' : 'Iniciar sesión con Google'),
             ),
-            FilledButton.icon(
+            OutlinedButton.icon(
               key: const Key('btnOpenCleanup'),
               onPressed: () => HomeTabs.maybeOf(context)?.go(HomeTabs.cleanup),
-              style: FilledButton.styleFrom(backgroundColor: GiColors.cyan, foregroundColor: Colors.black),
               icon: const Icon(Icons.auto_awesome_rounded),
               label: const Text('Asistente de limpieza'),
             ),
-            FilledButton.icon(
+            OutlinedButton.icon(
               key: const Key('btnOpenCloud'),
               onPressed: () => HomeTabs.maybeOf(context)?.go(HomeTabs.google),
-              style: FilledButton.styleFrom(backgroundColor: GiColors.violet, foregroundColor: Colors.white),
               icon: const Icon(Icons.photo_library_rounded),
               label: const Text('Ver mis fotos de Google'),
             ),
@@ -742,7 +726,7 @@ class _ProgressCard extends StatelessWidget {
       done: p.state == EngineState.finished && !leftover,
       trailing: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(color: GiColors.violet.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(20)),
+        decoration: BoxDecoration(color: GiColors.tile, borderRadius: BorderRadius.circular(20)),
         child: Text(
             switch (c.deleteMode) {
               DeleteMode.permanent => 'Borrado permanente',
@@ -763,7 +747,7 @@ class _ProgressCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(stateText, key: const Key('engineState'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: stateColor)),
+                    Text(stateText, key: const Key('engineState'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: stateColor)),
                     if (p.googleTotal > 0 && !p.counting) ...[
                       const SizedBox(height: 4),
                       Text('Tu Google Fotos: ${p.googleTotal} foto(s) · faltan ${p.remaining} por pasar a la laptop',
@@ -775,13 +759,13 @@ class _ProgressCard extends StatelessWidget {
                     ],
                     const SizedBox(height: 14),
                     Wrap(spacing: 10, runSpacing: 10, children: [
-                      _Stat(label: 'Migradas', value: '${p.migrated}', color: GiColors.green, icon: Icons.check_circle_rounded),
-                      _Stat(label: 'Pendientes', value: !counted ? '—' : '$pending', color: GiColors.cyan, icon: Icons.photo_library_rounded),
-                      _Stat(label: 'Errores', value: '${p.failed}', color: p.failed > 0 ? GiColors.red : GiColors.textDim, icon: Icons.error_rounded),
-                      _Stat(label: 'Transferido', value: SystemInfo.formatBytes(p.bytes), color: GiColors.violet, icon: Icons.download_rounded),
-                      if (running) _Stat(label: 'Velocidad', value: '${SystemInfo.formatBytes(p.bytesPerSecond)}/s', color: GiColors.orange, icon: Icons.speed_rounded),
-                      if (running && p.active > 1) _Stat(key: const Key('statActive'), label: 'A la vez', value: '${p.active} fotos', color: GiColors.amber, icon: Icons.bolt_rounded),
-                      if (running && eta != null) _Stat(label: 'Tiempo restante', value: SystemInfo.formatDuration(eta), color: GiColors.pink, icon: Icons.timer_rounded),
+                      GiStat(label: 'Migradas', value: '${p.migrated}'),
+                      GiStat(label: 'Pendientes', value: !counted ? '—' : '$pending'),
+                      if (p.failed > 0) GiStat(label: 'Errores', value: '${p.failed}', color: GiColors.red),
+                      GiStat(label: 'Transferido', value: SystemInfo.formatBytes(p.bytes)),
+                      if (running) GiStat(label: 'Velocidad', value: '${SystemInfo.formatBytes(p.bytesPerSecond)}/s'),
+                      if (running && p.active > 1) GiStat(key: const Key('statActive'), label: 'A la vez', value: '${p.active} fotos'),
+                      if (running && eta != null) GiStat(label: 'Tiempo restante', value: SystemInfo.formatDuration(eta)),
                     ]),
                   ],
                 ),
@@ -814,7 +798,6 @@ class _ProgressCard extends StatelessWidget {
                   final err = await c.startMigration();
                   if (err != null) onError(err);
                 },
-                style: FilledButton.styleFrom(backgroundColor: GiColors.green),
                 icon: const Icon(Icons.play_arrow_rounded),
                 label: Text(p.migrated > 0 || p.state == EngineState.paused ? 'Continuar migración' : 'Empezar migración'),
               ),
@@ -822,7 +805,7 @@ class _ProgressCard extends StatelessWidget {
               FilledButton.icon(
                 key: const Key('btnPause'),
                 onPressed: p.state == EngineState.pausing ? null : c.pauseMigration,
-                style: FilledButton.styleFrom(backgroundColor: GiColors.amber),
+                style: FilledButton.styleFrom(backgroundColor: GiColors.tile),
                 icon: const Icon(Icons.pause_rounded),
                 label: const Text('Pausar'),
               ),
@@ -836,7 +819,7 @@ class _ProgressCard extends StatelessWidget {
               child: ExpansionTile(
                 key: const Key('logTile'),
                 tilePadding: EdgeInsets.zero,
-                title: const Text('Ver registro de actividad', style: TextStyle(color: GiColors.textDim)),
+                title: const Text('Registro', style: TextStyle(color: GiColors.textDim)),
                 children: [
                   Container(
                     height: 180,
@@ -877,20 +860,19 @@ class _WatchBox extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
       decoration: BoxDecoration(
-        color: (on ? GiColors.cyan : GiColors.textDim).withValues(alpha: 0.08),
+        color: GiColors.tile,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: (on ? GiColors.cyan : GiColors.cardBorder).withValues(alpha: 0.5)),
       ),
       child: Row(children: [
         Icon(on ? Icons.autorenew_rounded : Icons.sync_disabled_rounded, color: on ? GiColors.cyan : GiColors.textDim),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Traer automáticamente las fotos nuevas', style: TextStyle(fontWeight: FontWeight.w700)),
+            const Text('Traer solas las fotos nuevas', style: TextStyle(fontWeight: FontWeight.w700)),
             Text(
               on
-                  ? 'Cada ${c.watchInterval.inMinutes} min reviso Google Fotos mientras la laptop esté encendida. Última revisión: ${_ago(c.lastWatch)}.'
-                  : 'Desactivado: solo se migra cuando pulses Empezar.',
+                  ? 'Cada ${c.watchInterval.inMinutes} min · Última revisión: ${_ago(c.lastWatch)}'
+                  : 'Desactivado',
               key: const Key('watchText'),
               style: const TextStyle(color: GiColors.textDim, fontSize: 12.5),
             ),
@@ -925,7 +907,7 @@ class _Ring extends StatelessWidget {
           painter: _RingPainter(v),
           child: Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text('${(v * 100).toStringAsFixed(0)}%', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
+              Text('${(v * 100).toStringAsFixed(0)}%', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700)),
               Text('$migrated fotos', style: const TextStyle(color: GiColors.textDim, fontSize: 12)),
             ]),
           ),
@@ -969,32 +951,6 @@ class _RingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RingPainter old) => old.v != v;
-}
-
-class _Stat extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color color;
-  final IconData icon;
-  const _Stat({super.key, required this.label, required this.value, required this.color, required this.icon});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 140,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(14), border: Border.all(color: color.withValues(alpha: 0.3))),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Icon(icon, size: 15, color: color),
-          const SizedBox(width: 6),
-          Flexible(child: Text(label, style: const TextStyle(color: GiColors.textDim, fontSize: 12), overflow: TextOverflow.ellipsis)),
-        ]),
-        const SizedBox(height: 4),
-        Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-      ]),
-    );
-  }
 }
 
 /// Abre el Explorador de Windows en la carpeta.

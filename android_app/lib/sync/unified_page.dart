@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:aves/sync/gi_filters.dart';
 import 'package:aves/sync/gi_fullscreen.dart';
+import 'package:aves/sync/gi_kit.dart';
+import 'package:aves/sync/gi_style.dart' show GiIconBadge;
 import 'package:aves/sync/google_phone_library.dart';
 import 'package:aves/sync/google_photos_page.dart' show GiCloudThumb;
 import 'package:aves/sync/google_picker_page.dart' show GiGooglePickerPage, GiPickerDest;
@@ -55,12 +57,7 @@ class GiSourcePrefs {
 Future<Set<GiSource>?> showGiSourcePicker(BuildContext context) async {
   final current = await GiSourcePrefs.load();
   if (!context.mounted) return null;
-  return showModalBottomSheet<Set<GiSource>>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (ctx) => _SourcePickerSheet(initial: current),
-  );
+  return giSheet<Set<GiSource>>(context, title: '¿Dónde quieres ver tus fotos?', children: (_) => [_SourcePickerSheet(initial: current)]);
 }
 
 class _SourcePickerSheet extends StatefulWidget {
@@ -76,48 +73,51 @@ class _SourcePickerSheetState extends State<_SourcePickerSheet> {
   @override
   Widget build(BuildContext context) {
     final paired = SyncController.instance.pairing != null;
-    Widget tile(GiSource s, IconData icon, String title, String subtitle) => CheckboxListTile(
-          key: Key('pickSource_${s.name}'),
-          value: _sel.contains(s),
-          onChanged: (v) => setState(() => v == true ? _sel.add(s) : _sel.remove(s)),
-          secondary: Icon(icon, color: GiColors.violet),
-          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Text(subtitle),
-        );
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Text('¿Dónde quieres ver tus fotos?', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text('Marca uno o varios: si eliges más de uno verás todo junto, ordenado por fecha.'),
-          ),
-          tile(GiSource.phone, Icons.smartphone_rounded, 'Celular', 'Almacenamiento interno de este celular'),
-          tile(GiSource.pc, Icons.laptop_windows_rounded, 'Laptop', paired ? 'Las fotos guardadas en tu laptop (también sin conexión)' : 'Vincula tu laptop para verlas aquí'),
-          tile(GiSource.google, Icons.cloud_rounded, 'Google Fotos', paired ? 'Con tu cuenta de Gmail de este celular y también a través de tu laptop' : 'Con tu cuenta de Gmail de este celular'),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: FilledButton.icon(
-              key: const Key('btnApplySources'),
-              onPressed: _sel.isEmpty
-                  ? null
-                  : () async {
-                      await GiSourcePrefs.save(_sel);
-                      if (context.mounted) Navigator.pop(context, _sel);
-                    },
-              style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
-              icon: const Icon(Icons.photo_library_rounded),
-              label: Text(_sel.isEmpty ? 'Elige al menos uno' : 'Ver fotos'),
+    Widget tile(GiSource s, IconData icon, Color color, String title, {String? subtitle}) {
+      final on = _sel.contains(s);
+      return Semantics(checked: on, child: GiPress(
+        key: Key('pickSource_${s.name}'),
+        scale: .985,
+        onTap: () => setState(() => on ? _sel.remove(s) : _sel.add(s)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
+          child: Row(children: [
+            GiIconBadge(icon: icon, color: color),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600)),
+                if (subtitle != null) Text(subtitle, style: giDim(context, 13)),
+              ]),
             ),
-          ),
-        ]),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 160),
+              transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+              child: Icon(on ? Icons.check_circle_rounded : Icons.circle_outlined, key: ValueKey(on), color: on ? Colors.white : Colors.white38, size: 26),
+            ),
+          ]),
+        ),
+      ));
+    }
+
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      tile(GiSource.phone, Icons.smartphone_rounded, GiColors.cyan, 'Celular'),
+      tile(GiSource.pc, Icons.laptop_windows_rounded, GiColors.violet, 'Laptop', subtitle: paired ? null : 'Sin vincular'),
+      tile(GiSource.google, Icons.cloud_rounded, GiColors.orange, 'Google Fotos'),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
+        child: FilledButton(
+          key: const Key('btnApplySources'),
+          onPressed: _sel.isEmpty
+              ? null
+              : () async {
+                  await GiSourcePrefs.save(_sel);
+                  if (context.mounted) Navigator.pop(context, _sel);
+                },
+          child: Text(_sel.isEmpty ? 'Elige al menos uno' : 'Ver fotos'),
+        ),
       ),
-    );
+    ]);
   }
 }
 
@@ -302,12 +302,12 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
     switch (it.source) {
       case GiSource.pc:
         final pcs = list.where((e) => e.pc != null).map((e) => e.pc!).toList();
-        Navigator.of(context).push(MaterialPageRoute(builder: (_) => GiPcViewer(items: pcs, index: pcs.indexOf(it.pc!), controller: c, online: _pcOnline)));
+        Navigator.of(context).push(giPhotoRoute((_) => GiPcViewer(items: pcs, index: pcs.indexOf(it.pc!), controller: c, online: _pcOnline)));
       case GiSource.phone:
         final path = it.phone!.path;
         if (path == null || it.isVideo) return;
-        Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => GiFullscreenScaffold(
+        Navigator.of(context).push(giPhotoRoute(
+          (_) => GiFullscreenScaffold(
             title: it.phone!.name,
             body: InteractiveViewer(maxScale: 8, child: Center(child: Image.file(File(path), fit: BoxFit.contain))),
           ),
@@ -316,8 +316,8 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
         final g = it.gphone!;
         final view = File('$_gBase/vista/${GooglePhoneLibrary.safe(g.id)}.jpg');
         final thumb = File('$_gBase/thumbs/${GooglePhoneLibrary.safe(g.id)}.jpg');
-        Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => GiFullscreenScaffold(
+        Navigator.of(context).push(giPhotoRoute(
+          (_) => GiFullscreenScaffold(
             title: g.name,
             body: Stack(children: [
               Positioned.fill(
@@ -340,8 +340,8 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
         ));
       case GiSource.google:
         final id = it.cloud!['id'] as String;
-        Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => GiFullscreenScaffold(
+        Navigator.of(context).push(giPhotoRoute(
+          (_) => GiFullscreenScaffold(
             title: (it.cloud!['name'] as String?) ?? 'Google Fotos',
             body: InteractiveViewer(maxScale: 6, child: Center(child: AspectRatio(aspectRatio: 1, child: GiCloudThumb(id: id, controller: c)))),
           ),
@@ -362,7 +362,7 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
     IconData icon(GiSource s) => switch (s) { GiSource.phone => Icons.smartphone_rounded, GiSource.pc => Icons.laptop_windows_rounded, GiSource.google => Icons.cloud_rounded };
     final ordered = [GiSource.phone, GiSource.pc, GiSource.google].where(_sources.contains).toList();
 
-    return Scaffold(
+    return GiPage(child: Scaffold(
       appBar: AppBar(
         title: Text(_sources.length > 1 ? 'Todas mis fotos' : label(_sources.first)),
         actions: [
@@ -381,22 +381,15 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
           SliverToBoxAdapter(
             child: SizedBox(
               height: 52,
-              child: SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: Row(children: [
-                if (ordered.length > 1)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(key: const Key('uniAll'), label: Text('Todo · ${merged.length}'), selected: _only == null, onSelected: (_) => setState(() => _only = null)),
-                  ),
+              child: SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 10, 12, 2), child: Row(children: [
+                if (ordered.length > 1) GiPill(key: const Key('uniAll'), label: 'Todo · ${merged.length}', selected: _only == null, onTap: () => setState(() => _only = null)),
                 for (final s in ordered)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      key: Key('uni_${s.name}'),
-                      avatar: Icon(icon(s), size: 16),
-                      label: Text('${label(s)} · ${count(s)}${s == GiSource.google && !_cloudEnd ? '+' : ''}'),
-                      selected: _only == s || ordered.length == 1,
-                      onSelected: (_) => setState(() => _only = _only == s ? null : s),
-                    ),
+                  GiPill(
+                    key: Key('uni_${s.name}'),
+                    icon: icon(s),
+                    label: '${label(s)} · ${count(s)}${s == GiSource.google && !_cloudEnd ? '+' : ''}',
+                    selected: _only == s || ordered.length == 1,
+                    onTap: () => setState(() => _only = _only == s ? null : s),
                   ),
               ])),
             ),
@@ -413,7 +406,7 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
             const SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(16, 4, 16, 0),
-                child: Text('Laptop sin conexión: mostrando lo guardado en este celular.', key: Key('uniPcOffline'), style: TextStyle(color: GiColors.amber)),
+                child: Text('Laptop sin conexión · fotos guardadas aquí', key: Key('uniPcOffline'), style: TextStyle(color: GiColors.amber)),
               ),
             ),
           if (_cloudError != null && _sources.contains(GiSource.google))
@@ -434,40 +427,32 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
             SliverToBoxAdapter(
               child: Card(
                 key: const Key('uniGoogleSignIn'),
-                margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                margin: const EdgeInsets.fromLTRB(12, 10, 12, 4),
                 child: Padding(
                   padding: const EdgeInsets.all(14),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    const Row(children: [
-                      Icon(Icons.cloud_rounded, color: GiColors.violet),
-                      SizedBox(width: 8),
-                      Expanded(child: Text('Ve tu Google Fotos aquí', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
-                    ]),
-                    const SizedBox(height: 6),
-                    const Text('Entra con la cuenta de Gmail de este celular y elige qué fotos ver. No necesitas la laptop.'),
-                    const SizedBox(height: 10),
-                    FilledButton.icon(
-                      key: const Key('btnUniGoogleSignIn'),
-                      onPressed: _addFromGoogle,
-                      icon: const Icon(Icons.login_rounded),
-                      label: const Text('Entrar con mi cuenta de Google'),
-                    ),
+                  child: Row(children: [
+                    const GiIconBadge(icon: Icons.cloud_rounded, color: GiColors.orange),
+                    const SizedBox(width: 12),
+                    const Expanded(child: Text('Google Fotos', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16))),
+                    FilledButton(key: const Key('btnUniGoogleSignIn'), onPressed: _addFromGoogle, child: const Text('Entrar')),
                   ]),
                 ),
               ),
             ),
-          if (_loading && merged.isEmpty) const SliverFillRemaining(hasScrollBody: false, child: Center(child: CircularProgressIndicator())),
+          if (_loading && merged.isEmpty) const SliverToBoxAdapter(child: GiGridSkeleton()),
           if (!_loading && merged.isEmpty)
-            const SliverFillRemaining(
+            SliverFillRemaining(
               hasScrollBody: false,
-              child: Center(child: Padding(padding: EdgeInsets.all(32), child: Text('No hay fotos para mostrar aquí todavía.', key: Key('uniEmpty'), textAlign: TextAlign.center))),
+              child: GiEmpty(
+                icon: _filter.isEmpty ? Icons.photo_library_outlined : Icons.filter_alt_off_rounded,
+                title: _filter.isEmpty ? 'Aún no hay fotos aquí' : 'Nada con esos filtros',
+                titleKey: const Key('uniEmpty'),
+                actions: [if (!_filter.isEmpty) OutlinedButton(onPressed: () => setState(() => _filter = GiFilter.none), child: const Text('Quitar filtros'))],
+              ),
             ),
           for (final g in groups.entries) ...[
             SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-                child: Text(g.key, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-              ),
+              child: GiMonth(g.key),
             ),
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -476,7 +461,7 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
                 delegate: SliverChildBuilderDelegate(
                   (context, i) {
                     final it = g.value[i];
-                    return GestureDetector(
+                    return GiPress(
                       key: Key('uniTile_${it.key}'),
                       onTap: () => _open(merged, it),
                       child: Stack(fit: StackFit.expand, children: [
@@ -499,12 +484,12 @@ class _GiUnifiedPageState extends State<GiUnifiedPage> {
               ),
             ),
           ],
-          if (_sources.contains(GiSource.google) && _loadingCloud)
+          if (_sources.contains(GiSource.google) && _loadingCloud && merged.isNotEmpty)
             const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator()))),
           const SliverToBoxAdapter(child: SizedBox(height: 40)),
         ]),
       ),
-    );
+    ));
   }
 
   Widget _thumb(_UItem it) {
@@ -531,5 +516,5 @@ class _Ph extends StatelessWidget {
   final IconData icon;
   const _Ph(this.icon);
   @override
-  Widget build(BuildContext context) => Container(color: Colors.black12, child: Icon(icon, color: Colors.black38));
+  Widget build(BuildContext context) => GiThumbBox(icon: icon);
 }

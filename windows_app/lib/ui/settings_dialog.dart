@@ -58,7 +58,7 @@ class SettingsDialog extends StatelessWidget {
                   child: Row(children: [
                     const Icon(Icons.settings_rounded),
                     const SizedBox(width: 10),
-                    const Expanded(child: Text('Ajustes', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
+                    const Expanded(child: Text('Ajustes', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
                     IconButton(key: const Key('btnCloseSettings'), tooltip: 'Cerrar', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
                   ]),
                 ),
@@ -74,11 +74,11 @@ class SettingsDialog extends StatelessWidget {
                             key: const Key('btnErrorReport'),
                             onPressed: () => showDialog<void>(context: context, builder: (_) => ErrorReportDialog(controller: c)),
                             icon: const Icon(Icons.bug_report_rounded),
-                            label: const Text('Ver errores (informe para soporte)'),
+                            label: const Text('Ver errores'),
                           ),
                         ),
                         const SizedBox(height: 14),
-                        const _Section('¿Qué hacer con la foto en Google Fotos después de copiarla?'),
+                        const _Section('En Google Fotos, después de copiar'),
                         RadioGroup<DeleteMode>(
                           groupValue: c.deleteMode,
                           onChanged: (m) {
@@ -95,7 +95,7 @@ class SettingsDialog extends StatelessWidget {
                               value: DeleteMode.trash,
                               icon: Icons.delete_outline_rounded,
                               title: 'Enviar a la papelera',
-                              subtitle: 'Recomendado. Se puede recuperar durante 60 días desde Google Fotos.',
+                              subtitle: 'Recomendado. Recuperable durante 60 días.',
                               enabled: !c.isMigrating,
                             ),
                             _OptionTile<DeleteMode>(
@@ -111,7 +111,7 @@ class SettingsDialog extends StatelessWidget {
                               value: DeleteMode.keep,
                               icon: Icons.cloud_done_rounded,
                               title: 'Conservar en Google Fotos (solo copiar)',
-                              subtitle: 'Tendrás tus fotos en la laptop y también en la nube. No libera espacio en Google.',
+                              subtitle: 'No libera espacio en Google.',
                               enabled: !c.isMigrating,
                             ),
                           ]),
@@ -130,7 +130,7 @@ class SettingsDialog extends StatelessWidget {
                               value: FolderLayout.yearMonth,
                               icon: Icons.calendar_month_rounded,
                               title: 'Por año y mes',
-                              subtitle: r'Ejemplo: Fotos\2024\03-Marzo\IMG_1234.jpg',
+                              subtitle: r'2024\03-Marzo\IMG_1234.jpg',
                               enabled: !c.isMigrating,
                             ),
                             _OptionTile<FolderLayout>(
@@ -145,7 +145,7 @@ class SettingsDialog extends StatelessWidget {
                         ),
                         const SizedBox(height: 18),
                         const _Section('Descargas simultáneas'),
-                        const Text('Cuántas fotos se bajan a la vez. "Máx" usa todo lo que aguanten tu internet y tu laptop: sube solo mientras todo va bien y baja si Google o la red no dan más.', style: TextStyle(color: GiColors.textDim, fontSize: 12)),
+                        const Text('"Máx" se ajusta solo a tu internet y tu laptop.', style: TextStyle(color: GiColors.textDim, fontSize: 12)),
                         const SizedBox(height: 8),
                         SegmentedButton<int>(
                           key: const Key('segConcurrency'),
@@ -168,12 +168,12 @@ class SettingsDialog extends StatelessWidget {
                           value: c.autoStart,
                           onChanged: (v) => c.setAutoStart(v),
                           title: const Text('Iniciar con Windows', style: TextStyle(fontWeight: FontWeight.w600)),
-                          subtitle: const Text('Se abre minimizado en la bandeja al encender la laptop, para traer tus fotos nuevas sin que hagas nada.'),
+                          subtitle: const Text('Minimizado en la bandeja, para traer tus fotos nuevas.'),
                         ),
                         const Padding(
                           padding: EdgeInsets.only(left: 4, bottom: 4),
                           child: Text(
-                            'Al cerrar la ventana con la X, el programa sigue en la bandeja (abajo a la derecha). Para cerrarlo del todo: clic derecho en su icono → Finalizar.',
+                            'La X lo deja en la bandeja. Para cerrarlo: clic derecho en su ícono → Finalizar.',
                             style: TextStyle(color: GiColors.textDim, fontSize: 12),
                           ),
                         ),
@@ -186,7 +186,7 @@ class SettingsDialog extends StatelessWidget {
                           contentPadding: EdgeInsets.zero,
                           leading: const Icon(Icons.phone_android_rounded),
                           title: Text(c.pairedDevice?.name ?? 'Ningún celular vinculado'),
-                          subtitle: const Text('Desvincular genera un código QR nuevo; el celular anterior ya no podrá conectarse.'),
+                          subtitle: const Text('Desvincular crea un código QR nuevo.'),
                           trailing: OutlinedButton(
                             key: const Key('btnUnpair'),
                             onPressed: () async {
@@ -271,7 +271,6 @@ class _LearnBox extends StatelessWidget {
       decoration: BoxDecoration(
         color: (learned ? GiColors.green : GiColors.violet).withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: (learned ? GiColors.green : GiColors.violet).withValues(alpha: 0.4)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -402,7 +401,7 @@ class _ErrorReportDialogState extends State<ErrorReportDialog> {
             Row(children: [
               const Icon(Icons.bug_report_rounded),
               const SizedBox(width: 10),
-              const Expanded(child: Text('Informe de errores', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800))),
+              const Expanded(child: Text('Informe de errores', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
               IconButton(key: const Key('btnCloseReport'), tooltip: 'Cerrar', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
             ]),
             const Text('Pulsa "Copiar todo" y pégalo en el chat de soporte. No incluye contraseñas ni tu correo completo.',

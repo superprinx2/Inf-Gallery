@@ -253,7 +253,7 @@ void main() {
     await t.tap(find.byKey(const Key('giCollectionTitle')));
     await t.pumpAndSettle();
     expect(find.text('¿Dónde quieres ver tus fotos?'), findsOneWidget);
-    expect(t.widget<CheckboxListTile>(find.byKey(const Key('pickSource_google'))).value, isTrue);
+    expect(find.descendant(of: find.byKey(const Key('pickSource_google')), matching: find.byIcon(Icons.check_circle_rounded)), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -268,8 +268,8 @@ void main() {
     expect(find.byKey(const Key('pickSource_pc')), findsOneWidget);
     expect(find.byKey(const Key('pickSource_google')), findsOneWidget);
     // Por defecto solo el celular está marcado.
-    expect(t.widget<CheckboxListTile>(find.byKey(const Key('pickSource_phone'))).value, isTrue);
-    expect(t.widget<CheckboxListTile>(find.byKey(const Key('pickSource_pc'))).value, isFalse);
+    expect(find.descendant(of: find.byKey(const Key('pickSource_phone')), matching: find.byIcon(Icons.check_circle_rounded)), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('pickSource_pc')), matching: find.byIcon(Icons.check_circle_rounded)), findsNothing);
     // Marca también la laptop → vista combinada.
     await t.tap(find.byKey(const Key('pickSource_pc')));
     await t.pump();

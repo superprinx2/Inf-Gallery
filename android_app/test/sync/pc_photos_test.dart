@@ -86,7 +86,7 @@ void main() {
     expect(File(p.join(cacheDir.path, 'biblioteca.json')).existsSync(), isTrue);
     // Abrir la foto en el visor
     await t.tap(find.byKey(const Key('pcThumb_playa.jpg')));
-    await waitUntil(t, () => find.byType(InteractiveViewer).evaluate().isNotEmpty, max: 600);
+    await waitUntil(t, () => find.byKey(const Key('btnPcOriginal')).evaluate().isNotEmpty, max: 600);
     // Se ve con la vista grande (rápida), no bajando el original
     expect(Directory(p.join(cacheDir.path, 'preview')).listSync().where((e) => e.path.endsWith('.jpg')).length, 1);
     expect(find.byKey(const Key('btnPcOriginal')), findsOneWidget);
@@ -227,8 +227,8 @@ void main() {
     await t.pumpWidget(const SizedBox());
     await t.runAsync(() => SyncController.instance.forget());
     await t.pumpWidget(MaterialApp(home: GiPcPhotosPage(controller: SyncController.instance)));
-    await waitUntil(t, () => find.textContaining('vincula tu laptop').evaluate().isNotEmpty);
-    expect(find.textContaining('vincula tu laptop'), findsOneWidget);
+    await waitUntil(t, () => find.text('Vincula tu laptop').evaluate().isNotEmpty);
+    expect(find.text('Vincula tu laptop'), findsOneWidget);
     await shutdown(t);
   });
 }

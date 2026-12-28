@@ -193,7 +193,7 @@ void main() {
     await boot(t, withFolder: false);
     await t.tap(find.byKey(const Key('btnOpenGallery')));
     await settle(t, 5);
-    expect(find.textContaining('Primero elige la carpeta'), findsOneWidget);
+    expect(find.text('Elige la carpeta de tus fotos'), findsOneWidget);
     await shutdown(t);
   });
 

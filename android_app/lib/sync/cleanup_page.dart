@@ -1,3 +1,4 @@
+import 'package:aves/sync/gi_kit.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:aves/sync/sync_page.dart' show GiColors, GiSyncPage;
 import 'package:gi_core/gi_core.dart';
@@ -19,16 +20,14 @@ class GiCleanupPage extends StatelessWidget {
 
   SyncController get c => controller ?? SyncController.instance;
 
-  void _snack(BuildContext context, String m, {bool error = false}) => ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(m), backgroundColor: error ? GiColors.red : null));
+  void _snack(BuildContext context, String m, {bool error = false}) => giToast(context, m, error: error);
 
   Future<void> _clean(BuildContext context, {required bool permanent}) async {
     final pr = c.cleanupProgress;
     final n = permanent ? pr.matched + pr.trashMatched : pr.matched;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
+    final ok = await giDialog<bool>(
+      context,
+      (ctx) => AlertDialog(
         key: const Key('confirmPhoneCleanup'),
         title: Text(permanent ? '¿Eliminar definitivamente $n foto(s)?' : '¿Mover $n foto(s) a la papelera?'),
         content: Text(permanent
@@ -58,50 +57,29 @@ class GiCleanupPage extends StatelessWidget {
       builder: (context, _) {
         final pr = c.cleanupProgress;
         final busy = pr.state == CleanupState.scanning || pr.state == CleanupState.cleaning;
-        return Scaffold(
+        return GiPage(child: Scaffold(
           appBar: AppBar(title: const Text('Asistente de limpieza')),
           body: c.pairing == null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      const Icon(Icons.link_off_rounded, size: 56, color: GiColors.violet),
-                      const SizedBox(height: 12),
-                      const Text('El asistente trabaja en tu laptop. Primero vincula el celular escaneando el QR del programa.', textAlign: TextAlign.center),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        key: const Key('btnCleanupPair'),
-                        onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                          settings: const RouteSettings(name: GiSyncPage.routeName),
-                          builder: (_) => GiSyncPage(controller: c),
-                        )),
-                        child: const Text('Vincular con la laptop'),
-                      ),
-                    ]),
-                  ),
+              ? GiEmpty(
+                  icon: Icons.link_off_rounded,
+                  title: 'Vincula tu laptop',
+                  detail: 'El asistente trabaja desde el programa.',
+                  actions: [
+                    FilledButton(
+                      key: const Key('btnCleanupPair'),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                        settings: const RouteSettings(name: GiSyncPage.routeName),
+                        builder: (_) => GiSyncPage(controller: c),
+                      )),
+                      child: const Text('Vincular'),
+                    ),
+                  ],
                 )
               : ListView(padding: const EdgeInsets.all(16), children: [
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(colors: [Color(0xFF7C4DFF), Color(0xFF00BCD4)]),
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: const Row(children: [
-                      Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 34),
-                      SizedBox(width: 12),
-                      Expanded(
-                        child: Text('Encuentra en tu Google Fotos lo que ya está guardado en la laptop y lo borra para liberar espacio. '
-                            'Verifica cada copia antes de borrar.',
-                            style: TextStyle(color: Colors.white)),
-                      ),
-                    ]),
-                  ),
-                  const SizedBox(height: 16),
                   Text(
-                    pr.message ?? 'Pulsa "Analizar" para ver cuánto espacio puedes liberar. Analizar no borra nada.',
+                    pr.message ?? 'Mira cuánto espacio puedes liberar. Analizar no borra nada.',
                     key: const Key('phoneCleanupMessage'),
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: pr.state == CleanupState.error ? GiColors.red : null),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: pr.state == CleanupState.error ? GiColors.red : null),
                   ),
                   if (busy) ...[const SizedBox(height: 10), LinearProgressIndicator(value: pr.phase > 0 && pr.phase < 1 ? pr.phase : null)],
                   if (pr.total > 0) ...[
@@ -114,13 +92,13 @@ class GiCleanupPage extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    _Chip('Total', '${pr.total}', GiColors.violet),
-                    _Chip('En tu laptop', '${pr.onLaptop}', GiColors.cyan),
-                    _Chip('Faltan bajar', '${pr.missing}', GiColors.amber),
+                  if (pr.state != CleanupState.idle) Wrap(spacing: 8, runSpacing: 8, children: [
+                    _Chip('Total', '${pr.total}'),
+                    _Chip('En tu laptop', '${pr.onLaptop}'),
+                    if (pr.missing > 0) _Chip('Faltan bajar', '${pr.missing}', GiColors.amber),
                     _Chip('En Google con copia', '${pr.matched}', GiColors.green),
-                    _Chip('Papelera con copia', '${pr.trashMatched}', GiColors.pink),
-                    _Chip('Liberadas', '${pr.deleted}', GiColors.pink),
+                    if (pr.trashMatched > 0) _Chip('Papelera con copia', '${pr.trashMatched}'),
+                    if (pr.deleted > 0) _Chip('Liberadas', '${pr.deleted}'),
                     if (pr.failed > 0) _Chip('Con problemas', '${pr.failed}', GiColors.red),
                   ]),
                   const SizedBox(height: 16),
@@ -132,6 +110,7 @@ class GiCleanupPage extends StatelessWidget {
                             final err = await c.cleanupScan();
                             if (err != null && context.mounted) _snack(context, err, error: true);
                           },
+                    style: pr.matched + pr.trashMatched > 0 && !busy ? FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: .1), foregroundColor: Theme.of(context).colorScheme.onSurface) : null,
                     icon: const Icon(Icons.search_rounded),
                     label: Text(pr.state == CleanupState.idle ? 'Analizar' : 'Volver a analizar'),
                   ),
@@ -140,7 +119,6 @@ class GiCleanupPage extends StatelessWidget {
                     FilledButton.icon(
                       key: const Key('btnPhoneCleanupClean'),
                       onPressed: () => _clean(context, permanent: false),
-                      style: FilledButton.styleFrom(backgroundColor: GiColors.green),
                       icon: const Icon(Icons.delete_outline_rounded),
                       label: Text('Mover a la papelera (${pr.matched})'),
                     ),
@@ -157,10 +135,10 @@ class GiCleanupPage extends StatelessWidget {
                   ],
                   if (pr.log.isNotEmpty) ...[
                     const SizedBox(height: 16),
-                    for (final l in pr.log.reversed.take(30)) Text(l, style: const TextStyle(fontSize: 12)),
+                    for (final l in pr.log.reversed.take(30)) Text(l, style: giDim(context, 12)),
                   ],
                 ]),
-        );
+        ));
       },
     );
   }
@@ -168,15 +146,15 @@ class GiCleanupPage extends StatelessWidget {
 
 class _Chip extends StatelessWidget {
   final String label, value;
-  final Color color;
-  const _Chip(this.label, this.value, this.color);
+  final Color? color;
+  const _Chip(this.label, this.value, [this.color]);
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: .07), borderRadius: BorderRadius.circular(14)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: const TextStyle(fontSize: 11)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          Text(value, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19, color: color)),
+          Text(label, style: giDim(context, 12)),
         ]),
       );
 }

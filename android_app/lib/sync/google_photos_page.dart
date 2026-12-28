@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:aves/sync/cleanup_page.dart';
+import 'package:aves/sync/gi_kit.dart';
 import 'package:aves/sync/google_picker_page.dart';
 import 'package:aves/sync/sync_controller.dart';
 import 'package:aves/sync/sync_page.dart' show GiColors, GiSyncPage;
@@ -90,7 +91,7 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
 
   void _snack(String m, {bool error = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m), backgroundColor: error ? GiColors.red : null));
+    giToast(context, m, error: error);
   }
 
   Future<void> _migrateSelected() async {
@@ -104,13 +105,12 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
   }
 
   Future<void> _migrateAll() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
+    final ok = await giDialog<bool>(
+      context,
+      (ctx) => AlertDialog(
         key: const Key('confirmMigrateAll'),
         title: const Text('¿Migrar toda tu biblioteca?'),
-        content: Text('La laptop descargará todas tus fotos de Google Fotos, foto por foto. '
-            '${c.deleteMode == 'keep' ? 'Se conservarán también en Google Fotos.' : 'Cada una se quitará de Google Fotos solo después de verificar la copia.'}'),
+        content: Text('${c.deleteMode == 'keep' ? 'Se conservarán también en Google Fotos.' : 'Cada una se quitará de Google Fotos solo después de verificar la copia.'}'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           FilledButton(key: const Key('btnConfirmMigrateAll'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Migrar todo')),
@@ -139,7 +139,7 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
         final p = c.cloudProgress;
         final running = p.state == EngineState.running;
         final done = _items.where((e) => e['done'] == true).length;
-        return Scaffold(
+        return GiPage(child: Scaffold(
           appBar: AppBar(
             title: const Text('Mis fotos de Google'),
             actions: [
@@ -172,8 +172,7 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
                         child: FilledButton.icon(
                           key: const Key('btnGMigrateSelected'),
                           onPressed: running ? null : _migrateSelected,
-                          style: FilledButton.styleFrom(backgroundColor: GiColors.green, padding: const EdgeInsets.symmetric(vertical: 14)),
-                          icon: const Icon(Icons.download_rounded),
+                                                    icon: const Icon(Icons.download_rounded),
                           label: Text('Migrar seleccionadas (${_selected.length})'),
                         ),
                       ),
@@ -183,7 +182,7 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
                         child: OutlinedButton(
                           key: const Key('btnGSelectAll'),
                           onPressed: _items.isEmpty ? null : () => setState(() => _selected.addAll(_items.where((e) => e['done'] != true).map((e) => e['id'] as String))),
-                          child: const Text('Seleccionar cargadas'),
+                          child: const Text('Elegir todas'),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -191,7 +190,6 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
                         child: FilledButton(
                           key: const Key('btnGMigrateAll'),
                           onPressed: running ? null : _migrateAll,
-                          style: FilledButton.styleFrom(backgroundColor: GiColors.green),
                           child: const Text('Migrar todo'),
                         ),
                       ),
@@ -199,25 +197,21 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
             ),
           ),
           body: Column(children: [
-            Container(
-              key: const Key('gStatus'),
-              width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: (running ? GiColors.cyan : GiColors.violet).withValues(alpha: .1), borderRadius: BorderRadius.circular(14)),
-              child: Row(children: [
-                Icon(running ? Icons.sync_rounded : Icons.cloud_rounded, color: running ? GiColors.cyan : GiColors.violet),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(running
-                      ? 'Migrando en la laptop… ${p.migrated} fotos listas'
-                      : (_items.isEmpty ? 'Tus fotos de Google, vistas a través de tu laptop' : '${_items.length} cargadas · $done ya en la laptop ✓')),
-                ),
-              ]),
-            ),
+            if (running || _items.isNotEmpty)
+              Padding(
+                key: const Key('gStatus'),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Row(children: [
+                  Icon(running ? Icons.sync_rounded : Icons.cloud_done_rounded, size: 18, color: running ? GiColors.cyan : GiColors.green),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(running ? 'Migrando… ${p.migrated} fotos listas' : '${_items.length} cargadas · $done ya en la laptop', style: giDim(context)),
+                  ),
+                ]),
+              ),
             Expanded(child: _body()),
           ]),
-        );
+        ));
       },
     );
   }
@@ -242,78 +236,36 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
   Widget _notPaired() {
     return ListView(
       key: const Key('gNotPaired'),
-      padding: const EdgeInsets.all(20),
       children: [
-        const SizedBox(height: 12),
-        const Icon(Icons.cloud_sync_rounded, size: 64, color: GiColors.violet),
-        const SizedBox(height: 14),
-        const Text('Ver tus fotos de Google', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 10),
-        const Text(
-          'Tu cuenta de Gmail se conecta en el programa Inf Gallery de tu laptop (pulsa "Conectar Google Fotos" allí e inicia sesión). '
-          'Google no permite iniciar sesión dentro de otras apps del celular, por seguridad. '
-          'Cuando tu celular esté vinculado con la laptop, aquí verás toda tu galería de Google Fotos y podrás migrarla.',
-          textAlign: TextAlign.center,
-          style: TextStyle(height: 1.4),
+        GiEmpty(
+          icon: Icons.cloud_rounded,
+          title: 'Ver tus fotos de Google',
+          detail: 'Elígelas con tu cuenta de este celular, o vincula tu laptop para verlas todas.',
+          actions: [
+            FilledButton.icon(key: const Key('btnGUseAccount'), onPressed: _openAccountPicker, icon: const Icon(Icons.account_circle_rounded), label: const Text('Usar mi cuenta')),
+            OutlinedButton.icon(key: const Key('btnGPair'), onPressed: _pairLaptop, icon: const Icon(Icons.qr_code_scanner_rounded), label: const Text('Vincular laptop')),
+            TextButton.icon(key: const Key('btnGOpenWeb'), onPressed: _openGooglePhotosApp, icon: const Icon(Icons.open_in_new_rounded), label: const Text('Abrir Google Fotos')),
+          ],
         ),
-        const SizedBox(height: 22),
-        FilledButton.icon(
-          key: const Key('btnGUseAccount'),
-          onPressed: _openAccountPicker,
-          style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: GiColors.green),
-          icon: const Icon(Icons.account_circle_rounded),
-          label: const Text('Elegir fotos con mi cuenta de Google'),
-        ),
-        const SizedBox(height: 4),
-        const Text('Usa la cuenta de Gmail de este celular y el selector de Google Fotos.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
-        const SizedBox(height: 14),
-        FilledButton.icon(
-          key: const Key('btnGPair'),
-          onPressed: _pairLaptop,
-          style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: GiColors.violet),
-          icon: const Icon(Icons.qr_code_scanner_rounded),
-          label: const Text('Vincular con mi laptop'),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          key: const Key('btnGOpenWeb'),
-          onPressed: _openGooglePhotosApp,
-          style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
-          icon: const Icon(Icons.open_in_new_rounded),
-          label: const Text('Abrir Google Fotos en el celular'),
-        ),
-        const SizedBox(height: 8),
-        const Text('Ahí puedes entrar con tu Gmail y ver tus fotos en línea.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
       ],
     );
   }
 
   Widget _body() {
     if (c.pairing == null) return _notPaired();
-    if (_items.isEmpty && _loading) return const Center(child: CircularProgressIndicator());
+    if (_items.isEmpty && _loading) return const SingleChildScrollView(physics: NeverScrollableScrollPhysics(), child: GiGridSkeleton());
     if (_items.isEmpty && _error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.cloud_off_rounded, size: 56),
-            const SizedBox(height: 12),
-            Text(_error!, key: const Key('gError'), textAlign: TextAlign.center),
-            const SizedBox(height: 12),
-            Wrap(alignment: WrapAlignment.center, spacing: 10, runSpacing: 8, children: [
-              OutlinedButton(key: const Key('btnGRetry'), onPressed: _reload, child: const Text('Reintentar')),
-              OutlinedButton.icon(
-                key: const Key('btnGOpenWeb2'),
-                onPressed: _openGooglePhotosApp,
-                icon: const Icon(Icons.open_in_new_rounded),
-                label: const Text('Abrir Google Fotos'),
-              ),
-            ]),
-          ]),
-        ),
+      return GiEmpty(
+        icon: Icons.cloud_off_rounded,
+        title: _error!,
+        titleKey: const Key('gError'),
+        actions: [
+          FilledButton(key: const Key('btnGRetry'), onPressed: _reload, child: const Text('Reintentar')),
+          TextButton.icon(key: const Key('btnGOpenWeb2'), onPressed: _openGooglePhotosApp, icon: const Icon(Icons.open_in_new_rounded), label: const Text('Abrir Google Fotos')),
+        ],
       );
     }
-    if (_items.isEmpty) return const Center(child: Text('No hay fotos en Google Fotos.'));
+    if (_items.isEmpty) return const GiEmpty(icon: Icons.cloud_done_rounded, title: 'No quedan fotos en Google Fotos');
     final groups = <String, List<int>>{};
     for (var i = 0; i < _items.length; i++) {
       final t = (_items[i]['taken'] as num?)?.toInt();
@@ -327,7 +279,7 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           for (final g in groups.entries) ...[
-            SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 6), child: Text(g.key, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))),
+            SliverToBoxAdapter(child: GiMonth(g.key)),
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               sliver: SliverGrid(
@@ -337,7 +289,7 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
                   final id = it['id'] as String;
                   final done = it['done'] == true;
                   final sel = _selected.contains(id);
-                  return GestureDetector(
+                  return GiPress(
                     key: Key('gTile_$id'),
                     onTap: done ? null : () => setState(() => sel ? _selected.remove(id) : _selected.add(id)),
                     child: Stack(fit: StackFit.expand, children: [
@@ -368,7 +320,7 @@ class _GiGooglePhotosPageState extends State<GiGooglePhotosPage> {
                 child: _loading
                     ? const CircularProgressIndicator()
                     : _end
-                        ? const Text('Fin de tu biblioteca')
+                        ? const SizedBox()
                         : OutlinedButton(key: const Key('btnGMore'), onPressed: _loadMore, child: const Text('Cargar más')),
               ),
             ),
@@ -429,6 +381,6 @@ class GiCloudThumbState extends State<GiCloudThumb> {
 
   @override
   Widget build(BuildContext context) => _bytes != null
-      ? Image.memory(_bytes!, fit: BoxFit.cover, gaplessPlayback: true)
-      : Container(color: Colors.black12, child: const Icon(Icons.image_rounded, color: Colors.black38));
+      ? Image.memory(_bytes!, fit: BoxFit.cover, gaplessPlayback: true, frameBuilder: giFadeIn)
+      : const GiThumbBox();
 }
