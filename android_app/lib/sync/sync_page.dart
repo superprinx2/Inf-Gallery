@@ -138,6 +138,10 @@ class _GiSyncPageState extends State<GiSyncPage> {
             key: const Key('manualField'),
             controller: ctrl,
             autofocus: true,
+            // El teclado no debe "corregir" el código.
+            autocorrect: false,
+            enableSuggestions: false,
+            keyboardType: TextInputType.visiblePassword,
             decoration: const InputDecoration(hintText: 'GI:192.168.1.5:47810:…', border: OutlineInputBorder()),
           ),
         ]),
@@ -447,7 +451,7 @@ class _LinkCard extends StatelessWidget {
             Expanded(child: Text(title, key: const Key('linkTitle'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: color))),
           ]),
           const SizedBox(height: 6),
-          if (c.state != LinkState.connected && c.lastError != null)
+          if (c.state != LinkState.connected && c.state != LinkState.needsRescan && c.lastError != null)
             Text(c.lastError!, style: giDim(context))
           else if (c.state == LinkState.connected && !c.isActive)
             Text('La sincronización está detenida.', style: giDim(context)),

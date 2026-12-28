@@ -197,8 +197,9 @@ class _AppDrawerState extends State<AppDrawer> with WidgetsBindingObserver {
           child: ListTile(
             key: const Key('drawer-gi-sync'),
             leading: const Icon(Icons.sync_alt_rounded, color: Colors.white),
-            title: const Text('Sincronizar con PC', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-            subtitle: const Text('Google Fotos y celular → laptop', style: TextStyle(color: Colors.white70)),
+            contentPadding: const EdgeInsets.only(left: 16, right: 6),
+            horizontalTitleGap: 12,
+            title: const FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text('Sincronizar con PC', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
             trailing: IconButton(key: const Key('drawer-gi-share'), tooltip: 'Compartir la app', onPressed: () => showGiShare(context), icon: const Icon(Icons.ios_share_rounded, color: Colors.white)),
             onTap: () {
               Navigator.maybeOf(context)?.pop();
