@@ -377,7 +377,12 @@ class _CollectionAppBarState extends State<CollectionAppBar> with RouteAware, Si
       }
       // Inf Gallery: "Colección ▾" → elegir de dónde ver las fotos (Celular · Laptop · Google Fotos)
       if (appMode.canNavigate && !appMode.isPickingMedia && !isTrash) {
-        return GiCollectionTitle(title: title, phoneItems: _giPhoneItems);
+        return GiCollectionTitle(
+          title: title,
+          phoneItems: _giPhoneItems,
+          busyChanged: source.stateNotifier,
+          isBusy: () => source.state != SourceState.ready,
+        );
       }
       return InteractiveAppBarTitle(
         onTap: appMode.canNavigate ? _goToSearch : null,

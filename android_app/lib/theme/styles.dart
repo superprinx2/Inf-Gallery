@@ -7,10 +7,11 @@ class AStyles {
   static TextStyle _baseTitleStyle(KnownLocale? locale) {
     final supportSmallCaps = locale?.supportSmallCaps ?? true;
     final supportLetterSpacing = locale?.supportLetterSpacing ?? true;
+    // Inf Gallery: letra Figtree en negrita (antes, versalitas finas).
     return TextStyle(
-      fontWeight: supportSmallCaps ? .w300 : .normal,
-      letterSpacing: supportSmallCaps && supportLetterSpacing ? 1 : 0,
-      fontFeatures: supportSmallCaps ? const [FontFeature.enable('smcp')] : [],
+      fontFamily: supportSmallCaps ? 'Figtree' : null,
+      fontWeight: .w700,
+      letterSpacing: supportLetterSpacing ? -.2 : 0,
     );
   }
 
@@ -23,8 +24,7 @@ class AStyles {
 
   static TextStyle pageTitleTextStyle(KnownLocale locale) {
     return _baseTitleStyle(locale).copyWith(
-      fontSize: 20,
-      fontWeight: .normal,
+      fontSize: 18,
     );
   }
 

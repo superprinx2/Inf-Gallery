@@ -45,6 +45,7 @@ class Themes {
     return Color.alphaBlend(colors.surfaceTint, colors.onSurface).withValues(alpha: .5);
   }
 
+  static const _fontFamily = 'Figtree';
   static final _typography = Typography.material2021(platform: TargetPlatform.android);
 
   static ThemeData _baseTheme(ColorScheme colors, bool deviceInitialized) {
@@ -73,10 +74,16 @@ class Themes {
       ),
       radioTheme: _radioTheme(colors),
       sliderTheme: _sliderTheme(colors),
+      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(shape: const StadiumBorder(), textStyle: _buttonLabel)),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(shape: const StadiumBorder(), textStyle: _buttonLabel)),
+      elevatedButtonTheme: ElevatedButtonThemeData(style: ElevatedButton.styleFrom(shape: const StadiumBorder(), textStyle: _buttonLabel)),
+      bottomSheetTheme: const BottomSheetThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22)))),
       tabBarTheme: TabBarThemeData(indicatorColor: colors.primary),
       tooltipTheme: _tooltipTheme,
     );
   }
+
+  static const _buttonLabel = TextStyle(fontFamily: _fontFamily, fontSize: 15, fontWeight: FontWeight.w600);
 
   static BottomNavigationBarThemeData _bottomNavigationBarTheme(ColorScheme colors) {
     final iconTheme = _iconTheme(colors);
@@ -112,6 +119,7 @@ class Themes {
   static PopupMenuThemeData _popupMenuTheme(ColorScheme colors, TextTheme textTheme) {
     return PopupMenuThemeData(
       color: _schemeSecondLayer(colors),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         // adapted from M3 defaults
         final TextStyle style = textTheme.labelLarge!;
@@ -171,7 +179,7 @@ class Themes {
 
   // light
 
-  static final _lightThemeTypo = _typography.black;
+  static final _lightThemeTypo = _typography.black.apply(fontFamily: _fontFamily);
   static final _lightTitleColor = _lightThemeTypo.titleMedium!.color!;
   static final _lightLabelColor = _lightThemeTypo.labelMedium!.color!;
   static const _lightActionIconColor = Color(0xAA000000);
@@ -187,6 +195,13 @@ class Themes {
       secondary: accentColor,
       onSecondary: onAccent,
       onSurface: _lightOnSurface,
+      // Inf Gallery: fondos neutros, sin tinte del color de acento.
+      surface: Colors.white,
+      surfaceContainerLow: const Color(0xFFF4F4F6),
+      surfaceContainer: const Color(0xFFF2F2F5),
+      surfaceContainerHigh: const Color(0xFFE9E9ED),
+      surfaceContainerHighest: const Color(0xFFE1E1E6),
+      surfaceTint: Colors.transparent,
     );
     final textTheme = _lightThemeTypo;
     return _baseTheme(colors, deviceInitialized).copyWith(
@@ -221,7 +236,7 @@ class Themes {
 
   // dark
 
-  static final _darkThemeTypo = _typography.white;
+  static final _darkThemeTypo = _typography.white.apply(fontFamily: _fontFamily);
   static final _darkTitleColor = _darkThemeTypo.titleMedium!.color!;
   static final _darkBodyColor = _darkThemeTypo.bodyMedium!.color!;
   static final _darkLabelColor = _darkThemeTypo.labelMedium!.color!;
@@ -237,6 +252,12 @@ class Themes {
       secondary: accentColor,
       onSecondary: onAccent,
       onSurface: _darkOnSurface,
+      surface: const Color(0xFF121214),
+      surfaceContainerLow: const Color(0xFF17171A),
+      surfaceContainer: const Color(0xFF121214),
+      surfaceContainerHigh: const Color(0xFF1F1F23),
+      surfaceContainerHighest: const Color(0xFF2A2A2F),
+      surfaceTint: Colors.transparent,
     );
     return colors;
   }
@@ -286,6 +307,7 @@ class Themes {
   static ThemeData blackTheme(Color accentColor, bool deviceInitialized, KnownLocale locale) {
     final colors = _darkColorScheme(accentColor).copyWith(
       surface: Colors.black,
+      surfaceContainer: const Color(0xFF1C1C20),
     );
     return _baseDarkTheme(colors, deviceInitialized, locale);
   }

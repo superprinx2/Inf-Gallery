@@ -14,7 +14,7 @@ class const AvesFloatingBar({
   required final Widget Function(BuildContext context, Color backgroundColor, Widget? child) builder,
   final Widget? child,
 }) extends StatefulWidget {
-  static const borderRadius = BorderRadius.all(Radius.circular(8));
+  static const borderRadius = BorderRadius.all(Radius.circular(26));
 
   @override
   State<AvesFloatingBar> createState() => _AvesFloatingBarState();
@@ -65,26 +65,19 @@ class _AvesFloatingBarState extends State<AvesFloatingBar> with RouteAware {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final backgroundColor = theme.appBarTheme.backgroundColor ?? Themes.firstLayerColor(context);
+    final backgroundColor = Themes.secondLayerColor(context);
     return ValueListenableBuilder<bool>(
       valueListenable: _isBlurAllowedNotifier,
       builder: (context, isBlurAllowed, child) {
         final blurred = isBlurAllowed && context.select<Settings, bool>((v) => v.enableBlurEffect);
         return Container(
-          foregroundDecoration: BoxDecoration(
-            border: Border.all(
-              color: theme.dividerColor,
-            ),
-            borderRadius: AvesFloatingBar.borderRadius,
-          ),
           margin: widget.margin,
           child: BlurredRRect(
             enabled: blurred,
             borderRadius: AvesFloatingBar.borderRadius,
             child: widget.builder(
               context,
-              blurred ? backgroundColor.withValues(alpha: .85) : backgroundColor,
+              blurred ? backgroundColor.withValues(alpha: .9) : backgroundColor,
               widget.child,
             ),
           ),

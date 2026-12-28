@@ -25,7 +25,7 @@ class EmptyContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.primary.withValues(alpha: .5);
+    final color = Theme.of(context).colorScheme.onSurface.withValues(alpha: .55);
     final durations = context.watch<DurationsData>();
     return Padding(
       padding: safeBottom

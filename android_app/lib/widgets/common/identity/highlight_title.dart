@@ -35,7 +35,7 @@ class const HighlightTitle({
 
     final style = AStyles.sectionTitleStyle(locale).copyWith(
       fontSize: fontSize,
-      fontWeight: effectiveShowHighlight ? .normal : null,
+      fontWeight: .w700,
       shadows: shadows(context),
     );
 

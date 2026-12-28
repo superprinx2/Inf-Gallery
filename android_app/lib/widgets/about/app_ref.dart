@@ -37,7 +37,7 @@ class AppReference extends StatelessWidget {
     const fontSize = 20.0;
     final appTitleStyle = AStyles.appNameStyle(context, appName).copyWith(
       fontSize: fontSize,
-      fontWeight: .normal,
+      fontWeight: .w700,
     );
 
     return Row(

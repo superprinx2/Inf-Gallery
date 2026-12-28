@@ -105,7 +105,11 @@ class GiSourceMenuButton extends StatelessWidget {
 class GiCollectionTitle extends StatefulWidget {
   final Widget title;
   final List<GiPhoneItem> Function()? phoneItems;
-  const GiCollectionTitle({super.key, required this.title, this.phoneItems});
+
+  /// La galería está cargando o catalogando: ella ya muestra su propia línea debajo del título.
+  final Listenable? busyChanged;
+  final bool Function()? isBusy;
+  const GiCollectionTitle({super.key, required this.title, this.phoneItems, this.busyChanged, this.isBusy});
 
   @override
   State<GiCollectionTitle> createState() => _GiCollectionTitleState();
@@ -153,8 +157,8 @@ class _GiCollectionTitleState extends State<GiCollectionTitle> {
               widget.title,
               if (s != null)
                 ListenableBuilder(
-                  listenable: SyncController.instance,
-                  builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
+                  listenable: Listenable.merge([SyncController.instance, widget.busyChanged]),
+                  builder: (context, _) => widget.isBusy?.call() ?? false ? const SizedBox() : Row(mainAxisSize: MainAxisSize.min, children: [
                     // Punto verde: la laptop está conectada ahora mismo.
                     if (SyncController.instance.state == LinkState.connected) ...[
                       Semantics(
@@ -163,7 +167,7 @@ class _GiCollectionTitleState extends State<GiCollectionTitle> {
                       ),
                       const SizedBox(width: 4),
                     ],
-                    Flexible(child: Text(describe(s), key: const Key('giCollectionSources'), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant))),
+                    Flexible(child: Text(describe(s), key: const Key('giCollectionSources'), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, letterSpacing: 0, color: Theme.of(context).colorScheme.onSurfaceVariant))),
                   ]),
                 ),
             ]),

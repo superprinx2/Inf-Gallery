@@ -197,6 +197,8 @@ class _AvesAppState extends State<AvesApp> with WidgetsBindingObserver {
     _appSetup = _setup();
     // Inf Gallery: buscar actualizaciones en GitHub al abrir la app.
     Future.delayed(const Duration(seconds: 8), () => GiUpdates.instance.checkOnStartup(navigatorKey));
+    // Inf Gallery: usar toda la pantalla desde el inicio (sin franja negra detrás de la barra de gestos).
+    _appSetup.then((_) => WidgetsBinding.instance.addPostFrameCallback((_) => AvesApp.showSystemUI(true)));
     // Inf Gallery: conectar solo con la laptop vinculada al abrir la app.
     Future.delayed(const Duration(seconds: 2), () => SyncController.instance.autoConnect(source: _mediaStoreSource));
     _subscriptions.add(_mediaStoreChangeChannel.receiveBroadcastStream().cast<String?>().listen(_mediaStoreSource.onStoreChanged));

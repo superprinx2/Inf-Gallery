@@ -81,21 +81,11 @@ class _AppBottomNavBarState extends State<AppBottomNavBar> {
           removeBottom: true,
           child: AvesFloatingBar(
             margin: AppBottomNavBar.getMargin(safeBottomPadding),
-            builder: (context, backgroundColor, child) => BottomNavigationBar(
-              items: items.map((item) {
-                final label = item.getText(context);
-                return BottomNavigationBarItem(
-                  icon: item.getIcon(context),
-                  label: label,
-                  tooltip: label,
-                );
-              }).toList(),
-              onTap: (index) => _goTo(context, items, index),
+            builder: (context, backgroundColor, child) => _GiNavBar(
+              items: items,
               currentIndex: _getCurrentIndex(context, items),
-              type: BottomNavigationBarType.fixed,
               backgroundColor: backgroundColor,
-              showSelectedLabels: false,
-              showUnselectedLabels: false,
+              onTap: (index) => _goTo(context, items, index),
             ),
           ),
         ),
@@ -159,6 +149,88 @@ class const NavBarPaddingSliver({super.key}) extends StatelessWidget {
     final height = showBottomNavigationBar ? AppBottomNavBar.getHeightWithMargin(safeBottomPadding) : safeBottomPadding;
     return SliverToBoxAdapter(
       child: SizedBox(height: height),
+    );
+  }
+}
+
+/// Inf Gallery: barra inferior; lo elegido se ve como una píldora con su nombre.
+class _GiNavBar extends StatelessWidget {
+  final List<AvesNavItem> items;
+  final int currentIndex;
+  final Color backgroundColor;
+  final ValueChanged<int> onTap;
+
+  const _GiNavBar({required this.items, required this.currentIndex, required this.backgroundColor, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final duration = context.select<Settings, bool>((v) => v.animate) ? const Duration(milliseconds: 220) : Duration.zero;
+    return Material(
+      color: backgroundColor,
+      child: SizedBox(
+        height: kBottomNavigationBarHeight,
+        child: Row(
+          children: [
+            for (final (i, item) in items.indexed) _buildItem(context, i, item, colors, duration),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildItem(BuildContext context, int index, AvesNavItem item, ColorScheme colors, Duration duration) {
+    final selected = index == currentIndex;
+    // «Toda la colección» no cabe en la barra: aquí basta «Colección»
+    final label = item.route == CollectionPage.routeName && (item.filters?.isEmpty ?? true) ? context.l10n.collectionPageTitle : item.getText(context);
+    final fg = selected ? colors.surface : colors.onSurface.withValues(alpha: .7);
+    return Expanded(
+      // con muchos accesos, solo íconos
+      flex: selected && items.length <= 5 ? 2 : 1,
+      child: Tooltip(
+        message: label,
+        child: Semantics(
+          button: true,
+          selected: selected,
+          label: label,
+          excludeSemantics: true,
+          onTap: () => onTap(index),
+          child: InkResponse(
+            onTap: () => onTap(index),
+            containedInkWell: false,
+            child: Center(
+              child: AnimatedContainer(
+                duration: duration,
+                curve: Curves.easeOut,
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(color: selected ? colors.onSurface : Colors.transparent, borderRadius: BorderRadius.circular(20)),
+                child: IconTheme.merge(
+                  data: IconThemeData(color: fg, size: 22),
+                  child: Row(
+                    mainAxisSize: .min,
+                    children: [
+                      item.getIcon(context),
+                      if (selected && items.length <= 5) ...[
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: .fade,
+                            style: TextStyle(color: fg, fontSize: 14, fontWeight: .w600),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
